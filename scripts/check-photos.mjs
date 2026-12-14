@@ -55,11 +55,13 @@ for (const id of [...new Set([...layoutIds, ...dirs])].sort()) {
     const ratio = s ? s.w / s.h : NaN;
     const ok = Math.abs(ratio - 2) < 0.05;
     if (!ok) problems++;
-    console.log(`    panorama : ${pano}  ${s ? `${s.w}×${s.h} (${ratio.toFixed(2)}:1)` : 'size unknown'}  ${ok ? '✓ full 360° (2:1)' : '⚠ not 2:1: this may be a partial panorama, not a full 360° sphere'}`);
+    console.log(`    panorama : ${pano}  ${s ? `${s.w}×${s.h} (${ratio.toFixed(2)}:1)` : 'size unknown'}  ${ok ? '✓ full 360° (2:1)' : '⚠ not 2:1: a partial panorama. It is shown as it is, not projected onto the walls'}`);
   }
   console.log(`    photos   : ${photos.length ? photos.join(', ') : '— none'}`);
-  const other = dirs.includes(id) ? readdirSync(join(ROOT, id)).filter((f) => !IMAGE.test(f) && !f.startsWith('.')) : [];
-  if (other.length) console.log(`    ignored  : ${other.join(', ')} (only .jpg .jpeg .png .webp are used; convert HEIC to JPG)`);
+  const scans = dirs.includes(id) ? readdirSync(join(ROOT, id)).filter((f) => /\.glb$/i.test(f)) : [];
+  if (scans.length) console.log(`    3D scan  : ${scans.join(', ')}  ✓ used to measure the room and place its furniture`);
+  const other = dirs.includes(id) ? readdirSync(join(ROOT, id)).filter((f) => !IMAGE.test(f) && !/\.glb$/i.test(f) && !f.startsWith('.')) : [];
+  if (other.length) console.log(`    ignored  : ${other.join(', ')} (only .jpg .jpeg .png .webp images and .glb scans are used; convert HEIC to JPG)`);
 }
 const n = dirs.filter((d) => readdirSync(join(ROOT, d)).some((f) => /^pano(rama)?([-_ .]|$)/i.test(f))).length;
-console.log(problems ? `\n${problems} panorama(s) need attention.\n` : n ? `\n${n} panorama(s) found, all full 360° (2:1).\n` : '\nNo panoramas yet.\n');
+console.log(problems ? `\n${problems} panorama(s) are partial (not 2:1).\n` : n ? `\n${n} panorama(s) found, all full 360° (2:1).\n` : '\nNo panoramas yet.\n');

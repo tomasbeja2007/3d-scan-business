@@ -49,6 +49,27 @@ To get the best result:
 - the **view through each doorway** into the next room (this is how I work out how rooms connect)
 - main furniture, and anything unusual (sloped ceiling, beams, alcoves, built-in wardrobes)
 
+## A 3D scan (best: one per room)
+
+A scan from a phone LiDAR app (Scaniverse, Polycam, 3D Scanner App…) exported as **`.glb`**
+goes in the room's folder too, e.g. `apartment/living-room/scan.glb`.
+
+The scan is **not shown** in the dollhouse: phone scans have holes, blur and smeared glass.
+Instead it is used as a measuring tape. I read the room's size, ceiling height, doors, windows,
+and where each piece of furniture stands and how big it is. The room is then drawn as a clean
+model, styled with the colours and materials from your photos. Those rooms are marked
+**From 3D scan** in the provenance view. To compare the model with the raw scan, open the app
+with `?raw-scan` (scan only) or `?raw-scan=overlay` (scan on top of the model).
+
+Tips: walk slowly, cover every wall from floor to ceiling, and open the doors.
+Glass and mirrors never scan well; the photos fill that in.
+
+## Partial panoramas
+
+A phone "Pano" photo that does not go all the way round (anything not exactly 2:1) still works.
+It opens in the viewer as it is, with unphotographed areas left dark, and it is **not** projected
+onto the walls. A full 360° render of the model is offered next to it.
+
 ## Things that would make the model much more accurate (optional)
 
 - **A floor plan or sketch**: even a hand drawing on paper, photographed. Without it, I infer from

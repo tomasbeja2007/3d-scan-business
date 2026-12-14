@@ -60,20 +60,25 @@ loaded via [`@pmndrs/assets`](https://github.com/pmndrs/assets). All other textu
 A single panorama and a handful of photos **do not contain enough information** to measure an
 apartment or to see behind furniture. So:
 
-- **Room sizes and positions** are estimates made by eye from the photos (expect 10–20 % error)
-  unless you give measurements. How rooms connect is inferred from views through doorways.
+- **Rooms with a 3D scan** (`scan.glb` in the room folder) take their size, ceiling height, openings
+  and furniture positions and sizes from the scan, accurate to a few centimetres. The scan is used to
+  measure, never shown, so the dollhouse stays clean with no scanner holes or blur. Colours and
+  materials come from the photos.
+- **Room sizes and positions** of rooms without a scan are estimates made by eye from the photos
+  (expect 10–20 % error) unless you give measurements. How rooms connect is inferred from views through doorways.
 - **Projected photo textures** look correct from the spot where the panorama was taken. From other
   angles, anything that is not flat against a wall or floor (furniture, plants, lamps) appears
   stretched onto the surfaces behind it. Hidden surfaces (behind a wardrobe, for example) are not
   reconstructed.
-- **Furniture** is a generic stand-in of the right type, size, colour and position, not a 3D scan
-  of the real object.
+- **Furniture** is a stand-in of the right type, size, colour and position, not a copy of the
+  real object.
 
 Every room, opening and furniture item in `apartment.json` carries a `source`, shown in the room
 panel and in *Provenance* mode:
 
 | source | meaning |
 | --- | --- |
+| `scanned` | size and position measured from your 3D scan; drawn as a clean model |
 | `measured` | from a real measurement you provided |
 | `observed` | clearly visible in the photos; position and size are still estimates |
 | `inferred` | not directly visible; a reasoned guess from the photos |
@@ -112,9 +117,18 @@ All values are in metres. `x` grows to the east (right on the plan) and `z` to t
 ```
 
 Furniture types: `sofa` (`pillows`), `armchair`, `coffee-table`, `tv-unit`, `bookshelf`, `dining-table`
-(`chairs`, `round`), `chair`, `rug`, `bed` (`accent`, `frame`), `nightstand`, `wardrobe`, `shoe-cabinet`, `desk`,
+(`chairs`, `round`, `top: "marble"`, `base: "tulip"`, `chairType`, `placemat`), `chair`, `rug`, `bed` (`accent`, `frame`), `nightstand`, `wardrobe`, `shoe-cabinet`, `desk`,
 `kitchen-counter` (`sink`, `sinkAt`, `hob`, `hobAt`, `wallCabinets`, `top`), `fridge`, `bathtub`, `shower`, `toilet`,
-`vanity`, `washing-machine`, `plant` (`scale`, `pot`), `floor-lamp`, `wall-art` (`y`, `width`, `height`, `seed`, `frame`).
+`vanity`, `washing-machine`, `plant` (`scale`, `pot`), `floor-lamp`, `wall-art` (`y`, `width`, `height`, `seed`, `frame`),
+`sectional` (L-shaped: `returnLength`, `returnDepth`, `chaise`), `glass-table` (`shelf`, `decor`), `lounge-chair`, `ottoman`,
+`arc-lamp` (`reach`, `shade`), `shell-chair`, `chandelier` (`y`, `ceiling`), `christmas-tree`, `sideboard` (`decor`),
+`cladding` (full-height wall panelling), `wall-unit` (open niche + tall cabinet), `fireplace-box` (`tray`), `wall-tv`,
+`wall-shelf` (`items`: `books` / `frames`), `tall-plant`.
+
+A room scanned with a phone (`scan.glb` in its folder) adds
+`"scan": { "file": "scan.glb", "rotationY": 4.67, "offset": [2.75, 0, 1.85] }`: the rotation and offset that
+line the scan up with `rect`. The scan is only a measuring reference and is not drawn
+(add `?raw-scan=overlay` to the URL to check the alignment). Windows also take `panels` (number of glass panels).
 
 Opening extras: windows take `"curtains": true` or a colour; interior doors take `swingInto` (room id),
 `hinge` (`start`/`end`) and `openAngle`. Rotation in degrees: 0 = front faces south,

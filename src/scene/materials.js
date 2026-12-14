@@ -125,6 +125,7 @@ export async function loadPanoramaTexture(url, maxWidth = 8192) {
 
 // Provenance colours (used by the "Show provenance" view).
 export const PROVENANCE = {
+  scanned: { color: '#1f9c8c', label: 'From 3D scan', help: 'Size and position measured from your 3D scan (a few cm accuracy); drawn as a clean model styled after your photos.' },
   measured: { color: '#2f8f5b', label: 'Measured', help: 'From a real measurement you provided.' },
   observed: { color: '#3c7dd9', label: 'Seen in photos', help: 'Clearly visible in your photos; position and size are still estimates.' },
   inferred: { color: '#e0a030', label: 'Inferred', help: 'Not directly visible; a reasoned guess from the photos.' },

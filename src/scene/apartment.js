@@ -268,9 +268,10 @@ class WallSide {
       this.addPiece(a, b, y1 - 0.045, y1, t * 0.6, frameMat),
     ];
     for (const p of parts) if (p) p.position.z = -t / 2;
-    if (b - a > 1.0) {
-      const c = (a + b) / 2;
-      const mull = this.addPiece(c - 0.025, c + 0.025, y0, y1, t * 0.6, frameMat);
+    const panels = open.panels ?? (b - a > 1.0 ? 2 : 1);
+    for (let i = 1; i < panels; i++) {
+      const c = a + ((b - a) * i) / panels;
+      const mull = this.addPiece(c - 0.03, c + 0.03, y0, y1, t * 0.7, frameMat);
       if (mull) mull.position.z = -t / 2;
     }
     if (y0 > 0.12) this.addSlab(a - 0.04, b + 0.04, y0 - 0.03, y0, -t / 2, 0.05, frameMat);
@@ -312,6 +313,21 @@ class WallSide {
   }
 }
 
+/** A copy of `material` clipped at the wall's current height (one copy per wall). */
+function clippedMaterial(material, wall) {
+  wall.clipMats ??= new Map();
+  if (!wall.clipMats.has(material)) {
+    const m = material.clone();
+    m.clippingPlanes = [wall.clipPlane];
+    wall.clipMats.set(material, m);
+  }
+  return wall.clipMats.get(material);
+}
+
+// Developer aid: add ?raw-scan to the URL to show a room's raw scan instead of the clean model
+// (?raw-scan=overlay draws it on top of the model to check alignment).
+const RAW_SCAN = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('raw-scan') : null;
+
 export class Room {
   constructor(def, layout, photos) {
     this.def = def;
@@ -322,6 +338,10 @@ export class Room {
     this.photos = photos?.photos ?? [];
     this.panoramaUrl = photos?.panorama ?? null;
     this.panoramaTexture = null;
+    this.panoramaPartial = false;
+    // A real 3D scan replaces this room's box walls, floor and furniture once it has loaded.
+    this.scanUrl = def.scan && RAW_SCAN !== null ? photos?.scans?.[def.scan.file] ?? photos?.scan ?? null : null;
+    this.scan = null;
     this.group = new THREE.Group();
     this.group.name = `room:${this.id}`;
     const { x, z, width: w, depth: d } = this.rect;
@@ -396,6 +416,7 @@ export class Room {
     // Wall-mounted items (art, wall cabinets, mirrors) follow their wall's cutaway.
     this.furniture.updateMatrixWorld(true);
     this.wallMounted = [];
+    this.clippedWalls = new Set();
     const bb = new THREE.Box3();
     this.furniture.traverse((o) => {
       if (!o.userData.wallMounted) return;
@@ -406,8 +427,18 @@ export class Room {
         const d = w.side.axis === 'x' ? Math.abs(c.z - w.side.line) : Math.abs(c.x - w.side.line);
         if (d < bestD) { bestD = d; best = w; }
       }
+      if (o.userData.clipWithWall) {
+        // Full-height finishes (panelling, built-ins) are cut with the wall rather than hidden.
+        best.clipPlane ??= new THREE.Plane(new THREE.Vector3(0, -1, 0), best.height);
+        o.userData.clipWall = best;
+        o.material = clippedMaterial(o.material, best);
+        o.userData.cleanMaterial = o.material;
+        this.clippedWalls.add(best);
+        return;
+      }
       this.wallMounted.push({ mesh: o, wall: best, top: bb.max.y });
     });
+    this.hideInPlan = this.furniture.children.filter((f) => f.userData.hideInPlan);
 
     // Panorama capture point marker (like a "stand here" disc).
     const p = def.panorama;
@@ -439,6 +470,22 @@ export class Room {
     return Boolean(this.panoramaUrl);
   }
 
+  /** Swap the box model for the real scan (called by the Dollhouse once the .glb has loaded). */
+  attachScan(scan) {
+    this.scan = scan;
+    if (RAW_SCAN === 'overlay') {
+      for (const w of this.walls) w.group.visible = false;
+      this.group.add(scan.group);
+      return;
+    }
+    for (const w of this.walls) this.group.remove(w.group);
+    this.walls = [];
+    this.wallMounted = [];
+    this.group.remove(this.furniture);
+    this.floor.visible = false;
+    this.group.add(scan.group);
+  }
+
   setPanoramaTexture(tex) {
     this.panoramaTexture = tex;
     this.photoMat = projectionMaterial(tex, this.panoramaPoint ?? new THREE.Vector3(this.center.x, 1.5, this.center.z), this.panoramaHeading);
@@ -451,6 +498,7 @@ export class Room {
     if (usePhoto) floor = wall = this.photoMat;
     if (mode === 'provenance') floor = wall = provenanceMaterial(this.source);
     this.floor.material = floor;
+    this.scan?.setMode(mode);
     for (const w of this.walls) {
       w.setInnerMaterial(wall);
       for (const t of w.trims) t.userData.hiddenByMode = Boolean(usePhoto);
@@ -461,14 +509,23 @@ export class Room {
       let item = null;
       for (let p = o; p && !item; p = p.parent) item = p.userData.item;
       o.material = mode === 'provenance' ? provenanceMaterial(item?.source ?? 'placeholder') : o.userData.cleanMaterial;
+      if (mode === 'provenance' && o.userData.clipWall) o.material = clippedMaterial(o.material, o.userData.clipWall);
     });
+  }
+
+  /** Cut full-height finishes (panelling, built-ins) at their wall's current height. */
+  syncWallClipping() {
+    for (const wall of this.clippedWalls) wall.clipPlane.constant = wall.current;
   }
 
   update(dt) {
     for (const { mesh, wall, top } of this.wallMounted) mesh.visible = wall.current >= top - 0.03;
+    this.syncWallClipping();
     this.highlightLevel += (this.highlightTarget - this.highlightLevel) * Math.min(1, dt * 10);
     this.highlight.material.opacity = this.highlightLevel;
-    this.highlight.visible = this.highlightLevel > 0.002;
+    // A flat highlight plane would z-fight with a scanned floor, so scans get a tint instead.
+    this.highlight.visible = this.highlightLevel > 0.002 && !this.scan;
+    this.scan?.setTint(this.highlightLevel);
     if (this.photoMat) {
       this.photoMat.uniforms.tint.value.set('#3d7cff');
       this.photoMat.uniforms.tintAmount.value = this.highlightLevel * 0.5;

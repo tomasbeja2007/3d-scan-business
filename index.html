@@ -28,9 +28,14 @@
         <p class="panel-kicker">Room</p>
         <h2 class="panel-title" id="panel-title"></h2>
         <p class="panel-meta" id="panel-meta"></p>
-        <button class="btn-primary" id="panel-pano" type="button">
-          <span class="btn-icon" aria-hidden="true">◎</span><span id="panel-pano-label">Open 360° view</span>
-        </button>
+        <div class="panel-actions">
+          <button class="btn-primary" id="panel-pano" type="button">
+            <span class="btn-icon" aria-hidden="true">◎</span><span id="panel-pano-label">Open 360° view</span>
+          </button>
+          <button class="btn-primary btn-secondary" id="panel-scan360" type="button" hidden>
+            <span class="btn-icon" aria-hidden="true">◉</span><span>Full 360° of the model</span>
+          </button>
+        </div>
         <h3 class="panel-h">Photos</h3>
         <div class="gallery" id="panel-gallery"></div>
         <h3 class="panel-h">What is real in this room</h3>
@@ -74,9 +79,7 @@
         <div class="pano-title"></div>
         <nav class="pano-tabs"></nav>
       </header>
-      <div class="pano-banner" hidden>
-        Placeholder view: this is a render of the temporary 3D model, not a photograph. Add <code>panorama.jpg</code> to this room's folder to see the real room.
-      </div>
+      <div class="pano-banner" hidden></div>
     </section>
 
     <section class="lightbox" id="lightbox" hidden>

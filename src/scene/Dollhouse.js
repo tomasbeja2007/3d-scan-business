@@ -9,6 +9,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildApartment, wallCapMat } from './apartment.js';
 import { loadPanoramaTexture } from './materials.js';
+import { loadScan } from './scan.js';
 
 /** GTAO that ignores glass, highlights and markers (they should not darken what is behind them). */
 class SelectiveGTAOPass extends GTAOPass {
@@ -47,12 +48,14 @@ const CAP_PLAN = new THREE.Color('#47484b');
 const PLAN_CUT_HEIGHT = 1.2; // architectural floor plans cut walls at ~1.2 m so doors & windows show
 
 export class Dollhouse {
-  constructor(container, layout, photos, { onSelect, onHover, onOpenPanorama } = {}) {
+  constructor(container, layout, photos, { onSelect, onHover, onOpenPanorama, onScanLoaded, onPanoramaInfo } = {}) {
     this.container = container;
     this.layout = layout;
     this.onSelect = onSelect ?? (() => {});
     this.onHover = onHover ?? (() => {});
     this.onOpenPanorama = onOpenPanorama ?? (() => {});
+    this.onScanLoaded = onScanLoaded;
+    this.onPanoramaInfo = onPanoramaInfo;
     this.mode = 'photo';
     this.cutaway = true;
     this.selected = null;
@@ -165,6 +168,7 @@ export class Dollhouse {
     this.camera.position.copy(start.position);
     controls.update();
     this.loadPanoramas();
+    this.loadScans();
     this.setMode('photo');
     renderer.setAnimationLoop(() => this.frame());
   }
@@ -208,11 +212,36 @@ export class Dollhouse {
       this.rooms.filter((r) => r.hasPanorama()).map(async (room) => {
         try {
           const tex = await loadPanoramaTexture(room.panoramaUrl, maxW);
+          room.panoramaTexture = tex;
+          room.panoramaPartial = Math.abs(tex.userData.aspect - 2) > 0.05;
+          if (room.panoramaPartial) {
+            // A partial (non-2:1) panorama cannot be projected onto walls: it does not cover the whole sphere.
+            console.info(`[panorama] ${room.id}: ${tex.userData.aspect.toFixed(2)}:1, not a full 360° (2:1) image; shown as a partial panorama only.`);
+            this.onPanoramaInfo?.(room);
+            return;
+          }
+          // A scanned room already has its real colours; projecting a panorama is only for box rooms.
+          if (room.scanUrl) return this.onPanoramaInfo?.(room);
           room.setPanoramaTexture(tex);
           room.setMode(this.mode);
-          if (Math.abs(tex.userData.aspect - 2) > 0.05) console.warn(`[panorama] ${room.id}: aspect ratio is ${tex.userData.aspect.toFixed(2)}:1, expected 2:1 (equirectangular).`);
+          this.onPanoramaInfo?.(room);
         } catch (err) {
           console.error(err);
+        }
+      })
+    );
+  }
+
+  async loadScans() {
+    await Promise.all(
+      this.rooms.filter((r) => r.scanUrl).map(async (room) => {
+        try {
+          const scan = await loadScan(room, room.scanUrl, room.def.scan, this.layout.wallHeight);
+          room.attachScan(scan);
+          room.setMode(this.mode);
+          this.onScanLoaded?.(room);
+        } catch (err) {
+          console.error(`[scan] ${room.id}: could not load ${room.scanUrl}; keeping the box model.`, err);
         }
       })
     );
@@ -281,6 +310,7 @@ export class Dollhouse {
       if (!h.object.visible || !h.object.userData.roomId) continue;
       if (h.object.userData.kind === 'wall' && h.object.material?.transparent) continue; // window glass
       const room = this.rooms.find((r) => r.id === h.object.userData.roomId);
+      if (h.object.userData.kind === 'scan' && !room.scan?.contains(h.point)) continue; // clipped-away part
       return { room, kind: h.object.userData.kind };
     }
     return null;
@@ -373,6 +403,12 @@ export class Dollhouse {
     // (including walls of other rooms); otherwise lower walls that face away from the camera.
     const focus = this.selected?.center;
     for (const room of this.rooms) {
+      for (const f of room.hideInPlan) f.visible = !(this.cutaway && topDown);
+      if (room.scan) {
+        // Scans cut themselves away (back faces are not drawn); only the cut height changes.
+        const target = this.cutaway && topDown ? PLAN_CUT_HEIGHT : room.scan.ceilingClip;
+        room.scan.setClipHeight(room.scan.clipHeight + (target - room.scan.clipHeight) * k);
+      }
       for (const wall of room.walls) {
         let target = wall.height;
         if (this.cutaway && topDown) target = PLAN_CUT_HEIGHT;
@@ -440,11 +476,14 @@ export class Dollhouse {
     // Make the model look like an enclosed room.
     const saved = this.rooms.map((r) => ({ r, h: r.walls.map((w) => w.current) }));
     for (const r of this.rooms) {
-      r.setMode('clean');
-      r.ceiling.visible = true;
+      r.setMode(r.scan ? 'photo' : 'clean');
+      r.scan?.setClipHeight(100); // keep the real, scanned ceiling
+      r.scan?.setTint(0);
+      r.ceiling.visible = !r.scan;
       r.highlight.visible = false;
       if (r.marker) r.marker.visible = false;
       for (const w of r.walls) w.setHeight(w.height, true);
+      r.syncWallClipping();
     }
     const prevBg = scene.background;
     scene.background = new THREE.Color('#e6eef5');
@@ -453,7 +492,7 @@ export class Dollhouse {
     scene.add(lamp);
     this.ground.visible = false;
 
-    const cubeRT = new THREE.WebGLCubeRenderTarget(1024, { type: THREE.HalfFloatType });
+    const cubeRT = new THREE.WebGLCubeRenderTarget(Math.min(2048, width / 2), { type: THREE.HalfFloatType });
     const cubeCam = new THREE.CubeCamera(0.05, 100, cubeRT);
     cubeCam.position.copy(point);
     cubeCam.update(renderer, scene);
@@ -464,8 +503,10 @@ export class Dollhouse {
     this.ground.visible = true;
     for (const { r, h } of saved) {
       r.ceiling.visible = false;
+      r.scan?.setClipHeight(r.scan.ceilingClip);
       if (r.marker) r.marker.visible = true;
       r.walls.forEach((w, i) => w.setHeight(h[i], true));
+      r.syncWallClipping();
       r.setMode(this.mode);
     }
 

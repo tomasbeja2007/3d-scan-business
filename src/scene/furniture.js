@@ -84,6 +84,7 @@ const BLACK_METAL = () => mat('#1d1e20', { roughness: 0.45, metalness: 0.6 });
 const CHROME = () => mat('#e8eaec', { roughness: 0.12, metalness: 1 });
 const BRASS = () => mat('#b8925a', { roughness: 0.3, metalness: 1 });
 const CERAMIC = () => mat('#f7f6f3', { roughness: 0.12 });
+const GLASS = () => mat('#dcebef', { roughness: 0.03, opacity: 0.22 });
 const SHADE = () => mat('#f4ead8', { roughness: 0.9, emissive: '#ffd9a0', emissiveIntensity: 0.9 });
 const LEAF = () => once('leaf', () => new THREE.MeshStandardMaterial({ color: '#4d6b3f', roughness: 0.65, side: THREE.DoubleSide }));
 
@@ -115,6 +116,13 @@ function box(g, w, h, d, material, x = 0, y = 0, z = 0, r = 0.012, seg = 3) {
 
 function cyl(g, rTop, rBottom, h, material, x = 0, y = 0, z = 0, seg = 28) {
   return add(g, new THREE.CylinderGeometry(rTop, rBottom, h, seg), material, x, y + h / 2, z);
+}
+
+/** Full-height wall finishes: cut to the wall's current height instead of hidden. */
+function clipWithWall(m) {
+  m.userData.wallMounted = true;
+  m.userData.clipWithWall = true;
+  return m;
 }
 
 function wallMounted(m) {
@@ -214,14 +222,24 @@ const builders = {
   'dining-table'(g, o) {
     const w = o.width ?? 1.4, d = o.depth ?? 0.85, top = wood(o.color ?? '#ffffff');
     if (o.round) {
-      cyl(g, w / 2, w / 2, 0.035, top, 0, 0.715, 0, 48);
-      cyl(g, 0.035, 0.035, 0.7, BLACK_METAL(), 0, 0.015, 0);
-      cyl(g, 0.24, 0.26, 0.018, BLACK_METAL(), 0, 0, 0, 40);
+      const topM = o.top === 'marble' ? mat(o.color ?? '#ebe8e3', { roughness: 0.18 }) : top;
+      const sx = d / w; // oval tops: scale the round top in z
+      cyl(g, w / 2, w / 2, 0.03, topM, 0, 0.72, 0, 64).scale.z = sx;
+      if (o.base === 'tulip') {
+        const white = mat('#f2f1ee', { roughness: 0.3 });
+        cyl(g, 0.06, 0.07, 0.62, white, 0, 0.08, 0, 24);
+        cyl(g, 0.07, 0.32, 0.08, white, 0, 0.0, 0, 40);
+        cyl(g, 0.2, 0.06, 0.06, white, 0, 0.66, 0, 32);
+      } else {
+        cyl(g, 0.035, 0.035, 0.7, BLACK_METAL(), 0, 0.015, 0);
+        cyl(g, 0.24, 0.26, 0.018, BLACK_METAL(), 0, 0, 0, 40);
+      }
     } else {
       box(g, w, 0.04, d, top, 0, 0.71, 0, 0.012);
       legs(g, w, d, 0.71, wood('#ffffff'), { r: 0.025, inset: 0.09, taper: 0.75 });
     }
-    cyl(g, 0.06, 0.04, 0.1, CERAMIC(), 0.05, 0.75, 0, 20);
+    if (o.placemat) cyl(g, 0.17, 0.17, 0.005, mat(o.placemat, { roughness: 0.9 }), 0.12, 0.75, 0.18, 32);
+    else cyl(g, 0.06, 0.04, 0.1, CERAMIC(), 0.05, 0.75, 0, 20);
     const n = o.chairs ?? 4;
     const places = [];
     if (n >= 2) places.push([0, d / 2 + 0.22, Math.PI], [0, -d / 2 - 0.22, 0]);
@@ -230,9 +248,17 @@ const builders = {
       for (const sx of [-1, 1]) places.push([sx * w / 4, d / 2 + 0.22, Math.PI], [sx * w / 4, -d / 2 - 0.22, 0]);
     }
     if (n >= 6) places.push([w / 2 + 0.22, 0, -Math.PI / 2], [-w / 2 - 0.22, 0, Math.PI / 2]);
+    if (o.round && n >= 3) {
+      places.length = 0;
+      for (let i = 0; i < n; i++) {
+        const a = (o.chairStart ?? 0) + (i * 2 * Math.PI) / n;
+        const rx = w / 2 + 0.16, rz = d / 2 + 0.16;
+        places.push([Math.sin(a) * rx, Math.cos(a) * rz, a + Math.PI]);
+      }
+    }
     for (const [x, z, r] of places.slice(0, n)) {
       const c = new THREE.Group();
-      builders.chair(c, { color: o.chairColor });
+      (builders[o.chairType] ?? builders.chair)(c, { color: o.chairColor });
       c.position.set(x, 0, z);
       c.rotation.y = r + (Math.sin(x * 13 + z * 7) * 0.08);
       g.add(c);
@@ -455,6 +481,279 @@ const builders = {
     const canvas = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, h - 0.06), once(`art|${o.seed ?? 1}`, () => new THREE.MeshStandardMaterial({ map: artTexture(o.seed ?? 1), roughness: 0.85 })));
     canvas.position.set(0, y, 0.0315);
     g.add(wallMounted(canvas));
+  },
+  // --- Pieces modelled after the scanned living room ------------------------
+  // L-shaped corner sofa. The main run lies along local x with its back at -z;
+  // the return run comes forward (+z) at the +x end. `chaise` = backless end length.
+  sectional(g, o) {
+    const W = o.width ?? 3.0, D = o.depth ?? 0.98, R = o.returnLength ?? 2.3, RD = o.returnDepth ?? D, chaise = o.chaise ?? 0;
+    const f = fabric(o.color ?? '#23305e', { sheen: 0.9 });
+    const dark = fabric(o.pillowColor ?? '#18203f', { sheen: 0.9 });
+    const legM = BLACK_METAL();
+    const arm = 0.16, back = 0.2, base = 0.1, seatTop = 0.3;
+    // Bases.
+    box(g, W, seatTop - base, D, f, 0, base, 0, 0.03);
+    box(g, RD, seatTop - base, R - D, f, W / 2 - RD / 2, base, D / 2 + (R - D) / 2, 0.03);
+    for (const [x, z] of [[-W / 2 + 0.06, -D / 2 + 0.06], [-W / 2 + 0.06, D / 2 - 0.06], [W / 2 - 0.06, -D / 2 + 0.06], [W / 2 - RD + 0.06, D / 2 - 0.06], [W / 2 - 0.06, -D / 2 + R - 0.06], [W / 2 - RD + 0.06, -D / 2 + R - 0.06]])
+      cyl(g, 0.016, 0.012, base, legM, x, 0, z, 10);
+    // Backs and the one arm.
+    box(g, W, 0.4, back, f, 0, seatTop, -D / 2 + back / 2, 0.05);
+    const backLen = R - chaise - back;
+    box(g, back, 0.4, backLen, f, W / 2 - back / 2, seatTop, -D / 2 + back + backLen / 2, 0.05);
+    box(g, arm, 0.28, D, f, -W / 2 + arm / 2, seatTop, 0, 0.06);
+    if (!chaise) box(g, RD, 0.28, arm, f, W / 2 - RD / 2, seatTop, -D / 2 + R - arm / 2, 0.06);
+    // Seat cushions.
+    const x0 = -W / 2 + arm, x1 = W / 2 - back;
+    const n = Math.max(1, Math.round((x1 - x0) / 0.95)), cw = (x1 - x0) / n;
+    for (let i = 0; i < n; i++) box(g, cw - 0.015, 0.15, D - back - 0.03, f, x0 + cw * (i + 0.5), seatTop, back / 2 + 0.01, 0.065, 4);
+    const z0 = D / 2, z1 = -D / 2 + R - (chaise ? 0.01 : arm);
+    const m = Math.max(1, Math.round((z1 - z0) / 0.95)), cd = (z1 - z0) / m;
+    for (let i = 0; i < m; i++) box(g, RD - back - 0.03, 0.15, cd - 0.015, f, W / 2 - RD / 2 - back / 2, seatTop, z0 + cd * (i + 0.5), 0.065, 4);
+    // Back cushions.
+    for (let i = 0; i < n; i++) {
+      const c = box(g, cw - 0.03, 0.42, 0.18, f, x0 + cw * (i + 0.5), seatTop + 0.13, -D / 2 + back + 0.08, 0.08, 4);
+      c.rotation.x = -0.14;
+    }
+    const bm = Math.max(1, Math.round((backLen - (RD - back)) / 0.95));
+    const bz0 = -D / 2 + RD, bz1 = -D / 2 + back + backLen, bl = (bz1 - bz0) / bm;
+    for (let i = 0; i < bm; i++) {
+      const c = box(g, 0.18, 0.42, bl - 0.03, f, W / 2 - back - 0.08, seatTop + 0.13, bz0 + bl * (i + 0.5), 0.08, 4);
+      c.rotation.z = 0.14;
+    }
+    // A few darker throw pillows, as in the photos.
+    for (const [x, z, ry] of [[-W / 2 + 0.42, -D / 2 + 0.42, 0.25], [W / 2 - 0.45, -D / 2 + 0.42, -0.7], [W / 2 - back - 0.3, -D / 2 + R - chaise - 0.2, -1.4]]) {
+      const p = box(g, 0.48, 0.44, 0.14, dark, x, seatTop + 0.12, z, 0.07, 4);
+      p.rotation.set(-0.2, ry, 0);
+    }
+  },
+  // Square glass table on a thin black frame with a lower black glass shelf.
+  'glass-table'(g, o) {
+    const w = o.width ?? 0.95, d = o.depth ?? w, h = o.height ?? 0.36, frame = BLACK_METAL();
+    const top = box(g, w, 0.012, d, GLASS(), 0, h - 0.012, 0, 0.004);
+    top.castShadow = false;
+    for (const sz of [-1, 1]) box(g, w, 0.016, 0.016, frame, 0, h - 0.03, sz * (d / 2 - 0.008), 0.006);
+    for (const sx of [-1, 1]) box(g, 0.016, 0.016, d, frame, sx * (w / 2 - 0.008), h - 0.03, 0, 0.006);
+    legs(g, w, d, h - 0.03, frame, { r: 0.009, taper: 1, inset: 0.012 });
+    if (o.shelf !== false) {
+      const sh = box(g, w * 0.66, 0.012, d * 0.66, mat('#15171a', { roughness: 0.06 }), 0, 0.07, 0, 0.004);
+      sh.rotation.y = o.shelfAngle ?? 0.3;
+      for (const sx of [-1, 1]) box(g, w * 0.66, 0.012, 0.012, frame, 0, 0.058, sx * d * 0.2, 0.004).rotation.y = sh.rotation.y;
+    }
+    for (const [type, x, z, c] of o.decor ?? []) {
+      if (type === 'bowl') cyl(g, 0.1, 0.08, 0.06, mat(c ?? '#1f2d5c', { roughness: 0.3 }), x, h, z, 24);
+      if (type === 'tray') cyl(g, 0.17, 0.17, 0.03, mat(c ?? '#8fb3c4', { roughness: 0.5 }), x, 0.082, z, 32);
+      if (type === 'vase') cyl(g, 0.05, 0.07, 0.22, mat(c ?? '#f2efe9', { roughness: 0.25 }), x, h, z, 20);
+    }
+  },
+  // Lounge chair: moulded plywood shells with leather cushions on a five-star base.
+  'lounge-chair'(g, o) {
+    const leather = mat(o.color ?? '#efe7da', { roughness: 0.42 });
+    const shell = wood(o.shell ?? '#e7b98a');
+    const metal = mat('#1e1f21', { roughness: 0.35, metalness: 0.6 });
+    for (let i = 0; i < 5; i++) {
+      const arm = new THREE.Group();
+      box(arm, 0.035, 0.03, 0.34, metal, 0, 0.02, 0.17, 0.01);
+      arm.rotation.y = (i * 2 * Math.PI) / 5 + 0.3;
+      g.add(arm);
+    }
+    cyl(g, 0.035, 0.035, 0.24, metal, 0, 0.04, 0, 14);
+    const seat = new THREE.Group();
+    box(seat, 0.8, 0.05, 0.68, shell, 0, 0, 0, 0.03);
+    box(seat, 0.72, 0.12, 0.64, leather, 0, 0.05, 0.02, 0.05, 4);
+    for (const sx of [-1, 1]) box(seat, 0.12, 0.07, 0.46, leather, sx * 0.36, 0.2, 0.0, 0.035, 4);
+    seat.position.set(0, 0.3, 0.05);
+    seat.rotation.x = -0.12;
+    g.add(seat);
+    const backG = new THREE.Group();
+    box(backG, 0.78, 0.48, 0.05, shell, 0, 0, 0, 0.03);
+    box(backG, 0.68, 0.44, 0.11, leather, 0, 0.02, 0.06, 0.05, 4);
+    box(backG, 0.66, 0.3, 0.05, shell, 0, 0.52, -0.02, 0.03);
+    box(backG, 0.6, 0.28, 0.1, leather, 0, 0.53, 0.04, 0.05, 4);
+    backG.position.set(0, 0.4, -0.3);
+    backG.rotation.x = -0.35;
+    g.add(backG);
+  },
+  ottoman(g, o) {
+    const leather = mat(o.color ?? '#efe7da', { roughness: 0.42 });
+    const metal = mat('#1e1f21', { roughness: 0.35, metalness: 0.6 });
+    for (let i = 0; i < 4; i++) {
+      const arm = new THREE.Group();
+      box(arm, 0.03, 0.025, 0.26, metal, 0, 0.02, 0.13, 0.01);
+      arm.rotation.y = (i * Math.PI) / 2 + Math.PI / 4;
+      g.add(arm);
+    }
+    cyl(g, 0.03, 0.03, 0.2, metal, 0, 0.04, 0, 12);
+    box(g, 0.66, 0.05, 0.56, wood(o.shell ?? '#e7b98a'), 0, 0.24, 0, 0.03);
+    box(g, 0.6, 0.12, 0.52, leather, 0, 0.29, 0, 0.05, 4);
+    if (o.book) box(g, 0.26, 0.04, 0.2, mat(o.book, { roughness: 0.7 }), 0.05, 0.41, 0, 0.005).rotation.y = 0.3;
+  },
+  // Arc floor lamp: weighted disc, arched steel pole, drum shade at `reach`.
+  'arc-lamp'(g, o) {
+    const reach = o.reach ?? 1.8, h = o.height ?? 2.05;
+    const steel = mat('#c9ccce', { roughness: 0.22, metalness: 0.9 });
+    cyl(g, 0.17, 0.18, 0.035, steel, 0, 0, 0, 40);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.03, 0), new THREE.Vector3(0, 1.2, 0.02), new THREE.Vector3(0, h - 0.05, reach * 0.35),
+      new THREE.Vector3(0, h, reach * 0.7), new THREE.Vector3(0, h - 0.3, reach),
+    ]);
+    add(g, new THREE.TubeGeometry(curve, 64, 0.011, 8), steel, 0, 0, 0);
+    cyl(g, 0.21, 0.21, 0.22, mat(o.shade ?? '#d8792f', { roughness: 0.85, emissive: '#ff9a45', emissiveIntensity: 0.55 }), 0, h - 0.55, reach, 36);
+    lampLight(g, 0, h - 0.62, reach, 1.6, 3.6);
+  },
+  // Pedestal ("tulip") chair: one-piece shell on a round base.
+  'shell-chair'(g, o) {
+    const white = mat(o.color ?? '#f3f2ef', { roughness: 0.28 });
+    cyl(g, 0.23, 0.25, 0.02, white, 0, 0, 0, 32);
+    cyl(g, 0.03, 0.07, 0.42, white, 0, 0.02, 0, 16);
+    const pts = [[0, 0], [0.2, 0.006], [0.245, 0.05], [0.26, 0.16], [0.25, 0.3]].map(([r, y]) => new THREE.Vector2(r, y));
+    const shellGeo = once('shellGeo', () => new THREE.LatheGeometry(pts, 32, Math.PI * 0.27, Math.PI * 1.46));
+    const shellMat = once(`shellMat|${o.color ?? ''}`, () => { const m = white.clone(); m.side = THREE.DoubleSide; return m; });
+    add(g, shellGeo, shellMat, 0, 0.43, 0);
+    cyl(g, 0.205, 0.205, 0.045, fabric(o.cushion ?? '#f1efea', { sheen: 0.3 }), 0, 0.445, 0.01, 28);
+  },
+  // Chandelier: chrome hub with bare-bulb arms. Hidden in the floor plan (it hangs above the cut).
+  chandelier(g, o) {
+    g.userData.hideInPlan = true;
+    const y = o.y ?? 1.8, ceil = o.ceiling ?? 2.55, chrome = CHROME();
+    const bulb = mat('#fff3dc', { roughness: 0.2, emissive: '#ffd59a', emissiveIntensity: 1.6 });
+    cyl(g, 0.005, 0.005, ceil - y - 0.08, chrome, 0, y + 0.04, 0, 8).castShadow = false;
+    cyl(g, 0.06, 0.06, 0.03, chrome, 0, ceil - 0.03, 0, 24);
+    add(g, new THREE.SphereGeometry(0.05, 16, 12), chrome, 0, y, 0);
+    const n = o.arms ?? 24;
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.39996, e = ((i % 4) - 1.5) * 0.28, L = 0.26 + (i % 3) * 0.08;
+      const end = new THREE.Vector3(Math.cos(a) * Math.cos(e) * L, Math.sin(e) * L * 0.8, Math.sin(a) * Math.cos(e) * L);
+      const arm = add(g, new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(), end), 1, 0.005, 6), chrome, 0, y, 0);
+      arm.castShadow = false;
+      add(g, once('bulbGeo', () => new THREE.SphereGeometry(0.022, 12, 8)), bulb, end.x, y + end.y + 0.02, end.z).castShadow = false;
+    }
+    lampLight(g, 0, y, 0, 2.4, 4.5);
+  },
+  'christmas-tree'(g, o) {
+    const h = o.height ?? 1.85, s = h / 1.85;
+    const needles = mat('#2d4a33', { roughness: 0.95 });
+    const metal = BLACK_METAL();
+    for (let i = 0; i < 4; i++) box(g, 0.03, 0.02, 0.5, metal, 0, 0, 0, 0.005).rotation.y = (i * Math.PI) / 2 + Math.PI / 4;
+    cyl(g, 0.03, 0.035, 0.3 * s, mat('#4a3628'), 0, 0, 0, 10);
+    const tiers = 6;
+    for (let i = 0; i < tiers; i++) {
+      const r = 0.52 * s * (1 - i / (tiers + 0.6)), th = 0.5 * s * (1 - i * 0.06);
+      add(g, new THREE.ConeGeometry(r, th, 18), needles, 0, (0.22 + i * 0.24) * s + th / 2, 0);
+    }
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const red = mat('#b51f2a', { roughness: 0.3, metalness: 0.3 }), gold = mat('#d1aa52', { roughness: 0.3, metalness: 0.8 });
+    const ball = once('baubleGeo', () => new THREE.SphereGeometry(0.035, 12, 8));
+    for (let i = 0; i < 30; i++) {
+      const t = rnd(), y = (0.3 + t * 1.3) * s, r = 0.5 * s * (1 - (y / s - 0.22) / 1.65) + 0.01, a = rnd() * Math.PI * 2;
+      add(g, ball, i % 2 ? red : gold, Math.cos(a) * r, y, Math.sin(a) * r).castShadow = false;
+    }
+    const star = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 0.04 : 0.1, a = (i * Math.PI) / 5 + Math.PI / 2;
+      i ? star.lineTo(Math.cos(a) * r, Math.sin(a) * r) : star.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    add(g, new THREE.ExtrudeGeometry(star, { depth: 0.025, bevelEnabled: false }), mat('#c8222c', { roughness: 0.4 }), 0, 1.84 * s, -0.012);
+  },
+  // Long low sideboard (drawers left, doors right) with optional things on top.
+  sideboard(g, o) {
+    const w = o.width ?? 2.0, d = o.depth ?? 0.48, h = o.height ?? 0.78;
+    const c = mat(o.color ?? '#c9c3b8', { roughness: 0.5 }), groove = mat('#a49e94');
+    box(g, w - 0.06, 0.06, d - 0.06, mat('#8f897f'), 0, 0, -0.02, 0.004);
+    box(g, w, h - 0.06, d, c, 0, 0.06, 0, 0.012);
+    box(g, 0.006, h - 0.1, 0.008, groove, 0, 0.08, d / 2, 0.001);
+    box(g, 0.006, h - 0.1, 0.008, groove, w / 4, 0.08, d / 2, 0.001);
+    for (let i = 1; i < 3; i++) box(g, w / 2 - 0.03, 0.006, 0.008, groove, -w / 4, 0.06 + (i * (h - 0.06)) / 3, d / 2, 0.001);
+    for (let i = 0; i < 3; i++) box(g, 0.16, 0.012, 0.02, CHROME(), -w / 4, 0.06 + ((i + 0.5) * (h - 0.06)) / 3, d / 2 + 0.01, 0.004);
+    for (const sx of [1, 3]) box(g, 0.012, 0.16, 0.02, CHROME(), (sx * w) / 8 + (sx === 1 ? 0.04 : -0.04), h * 0.55, d / 2 + 0.01, 0.004);
+    for (const [type, x] of o.decor ?? []) {
+      if (type === 'monitor') {
+        box(g, 0.2, 0.012, 0.16, CHROME(), x, h, -0.02, 0.004);
+        box(g, 0.05, 0.22, 0.02, CHROME(), x, h, -0.06, 0.004).rotation.x = -0.12;
+        box(g, 0.56, 0.36, 0.025, mat('#121315', { roughness: 0.3, metalness: 0.3 }), x, h + 0.13, -0.03, 0.006);
+      }
+      if (type === 'clock') box(g, 0.3, 0.3, 0.06, mat('#141414', { roughness: 0.5 }), x, h, 0.0, 0.006);
+      if (type === 'candles') for (const dx of [-0.03, 0.03]) cyl(g, 0.012, 0.012, 0.24, mat('#c0212b', { roughness: 0.6 }), x + dx, h, 0, 10);
+    }
+  },
+  // Wall cladding of vertical panels: full height, so it is clipped with its wall in the cutaway.
+  cladding(g, o) {
+    const w = o.width ?? 3, h = o.height ?? 2.5, t = o.thickness ?? 0.02;
+    const m = wood(o.color ?? '#8a5c3e', 0.8);
+    const n = Math.max(1, Math.round(w / (o.panel ?? 0.6))), pw = w / n;
+    for (let i = 0; i < n; i++) clipWithWall(box(g, pw - 0.005, h, t, m, -w / 2 + pw * (i + 0.5), 0, t / 2, 0.002));
+  },
+  // Built-in walnut unit: open niche with lacquered shelves + tall closed cabinet over a low drawer.
+  'wall-unit'(g, o) {
+    const wal = wood(o.color ?? '#8a5c3e', 0.8), lac = mat(o.shelfColor ?? '#e6d58f', { roughness: 0.35 });
+    const nw = o.nicheWidth ?? 0.45, cw = o.cabinetWidth ?? 0.62, d = o.depth ?? 0.34, h = o.height ?? 2.4;
+    const x0 = -(nw + cw) / 2;
+    box(g, nw + cw, 0.4, d, wal, 0, 0, d / 2, 0.006); // low drawer
+    box(g, nw + cw - 0.04, 0.006, 0.008, mat('#4a3324'), 0, 0.2, d + 0.001, 0.001);
+    clipWithWall(box(g, 0.02, h - 0.4, d, wal, x0 + 0.01, 0.4, d / 2, 0.003));
+    clipWithWall(box(g, nw, 0.03, d, lac, x0 + nw / 2, h - 0.03, d / 2, 0.003));
+    for (const y of o.shelves ?? [0.95, 1.45, 1.95]) clipWithWall(box(g, nw - 0.02, 0.022, d - 0.02, lac, x0 + nw / 2, y, d / 2, 0.003));
+    clipWithWall(box(g, cw, h - 0.48, d, wal, x0 + nw + cw / 2, 0.48, d / 2, 0.006));
+    box(g, cw - 0.02, 0.006, 0.008, mat('#4a3324'), x0 + nw + cw / 2, 0.5, d + 0.001, 0.001);
+    // Things on the niche shelves (seen in the photos).
+    const before = g.children.length;
+    cyl(g, 0.06, 0.05, 0.12, mat('#c41d3a', { roughness: 0.4 }), x0 + nw / 2, 0.972, 0.15, 16);
+    builders.plant(g, { scale: 0.42, offset: [x0 + nw / 2, 1.09, 0.15], x: 3, z: 1 });
+    add(g, new THREE.SphereGeometry(0.07, 16, 12), mat('#e9e14a', { roughness: 0.5 }), x0 + nw / 2, 1.53, 0.15);
+    cyl(g, 0.06, 0.08, 0.26, CERAMIC(), x0 + nw / 2 - 0.08, 0.4, 0.15, 20);
+    g.children.slice(before).forEach(clipWithWall);
+  },
+  // Low box with a black burner tray on top (a bio-ethanol fireplace, as in the photos).
+  'fireplace-box'(g, o) {
+    const w = o.width ?? 0.9, d = o.depth ?? 0.6, h = o.height ?? 0.36;
+    box(g, w, h, d, wood(o.color ?? '#8a5c3e', 0.8), 0, 0, 0, 0.006);
+    if (o.tray === false) return box(g, w - 0.04, 0.006, 0.008, mat('#4a3324'), 0, h / 2, d / 2 + 0.001, 0.001);
+    box(g, w - 0.08, 0.012, d - 0.12, mat('#121212', { roughness: 0.4, metalness: 0.4 }), 0, h, 0, 0.003);
+    box(g, w * 0.6, 0.02, 0.03, BLACK_METAL(), 0, h + 0.012, 0, 0.004);
+  },
+  'wall-tv'(g, o) {
+    const w = o.width ?? 1.25, hgt = w * 0.575, y = o.y ?? 1.45;
+    wallMounted(box(g, w, hgt, 0.035, mat('#0c0d0f', { roughness: 0.3, metalness: 0.4 }), 0, y - hgt / 2, 0.03, 0.006));
+  },
+  'wall-shelf'(g, o) {
+    const w = o.width ?? 1.0, y = o.y ?? 1.4, d = o.depth ?? 0.22;
+    wallMounted(box(g, w, 0.025, d, mat(o.color ?? '#d9c27a', { roughness: 0.35 }), 0, y, d / 2, 0.004));
+    let seed = Math.round(w * 100);
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    if (o.items === 'books') {
+      let x = w / 2 - 0.05;
+      for (let i = 0; i < 9; i++) {
+        const bw = 0.025 + rnd() * 0.02, bh = 0.18 + rnd() * 0.08;
+        wallMounted(box(g, bw, bh, 0.15, mat(['#e9e4d8', '#8b2b2b', '#2c3e50', '#d8c9a3', '#3d3d3d'][i % 5], { roughness: 0.75 }), x - bw / 2, y + 0.025, 0.09, 0.003));
+        x -= bw + 0.003;
+      }
+    }
+    if (o.items === 'frames') {
+      for (let i = 0; i < 4; i++) {
+        const f = wallMounted(box(g, 0.13, 0.17, 0.015, mat(i % 2 ? '#f4f1ea' : '#2a2a2a', { roughness: 0.5 }), -w / 2 + 0.15 + i * 0.2, y + 0.025, 0.06, 0.003));
+        f.rotation.x = -0.15;
+      }
+    }
+  },
+  // Tall plant with long paddle leaves (bird-of-paradise type).
+  'tall-plant'(g, o) {
+    const s = o.scale ?? 1;
+    cyl(g, 0.22 * s, 0.17 * s, 0.38 * s, mat(o.pot ?? '#cfc9bf', { roughness: 0.85 }), 0, 0, 0, 28);
+    cyl(g, 0.205 * s, 0.205 * s, 0.01, mat('#3b2e25', { roughness: 1 }), 0, 0.36 * s, 0, 24);
+    const leafGeo = once('leafGeo', () => new THREE.SphereGeometry(1, 12, 6));
+    let seed = 41;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 11; i++) {
+      const a = rnd() * Math.PI * 2, lean = 0.1 + rnd() * 0.22, len = (0.7 + rnd() * 0.75) * s;
+      const tip = new THREE.Vector3(Math.cos(a) * Math.sin(lean) * len, 0.37 * s + Math.cos(lean) * len, Math.sin(a) * Math.sin(lean) * len);
+      add(g, new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(0, 0.37 * s, 0), tip), 1, 0.006, 5), mat('#5b6b3c'), 0, 0, 0).castShadow = false;
+      const leaf = new THREE.Mesh(leafGeo, LEAF());
+      leaf.scale.set(0.085 * s, 0.004, 0.24 * s);
+      leaf.position.copy(tip).add(new THREE.Vector3(Math.cos(a) * 0.12 * s, 0.12 * s, Math.sin(a) * 0.12 * s));
+      leaf.rotation.set(-0.9 - rnd() * 0.5, -a + Math.PI / 2, 0, 'YXZ');
+      leaf.castShadow = true;
+      g.add(leaf);
+    }
   },
   // Fallback for any type we do not know yet: a neutral block.
   generic(g, o) {
