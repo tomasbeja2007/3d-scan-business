@@ -12,7 +12,9 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { woodGrainTextures, fabricTextures, pileTextures, artTexture } from './textures.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { woodGrainTextures, fabricTextures, pileTextures, artTexture, marbleTextures } from './textures.js';
+import walnutUrl from '../assets/walnut.jpg';
 
 // ---------------------------------------------------------------------------
 // Materials
@@ -49,9 +51,50 @@ export function wood(tint = '#ffffff', roughness = 1) {
   });
 }
 
-/** Upholstery: woven relief + sheen, which is what makes cloth read as cloth. */
-export function fabric(color, { sheen = 0.6, repeat = 6 } = {}) {
-  return once(`f|${color}|${sheen}|${repeat}`, () => {
+/**
+ * Walnut veneer, sampled from your own photo of the TV wall (src/assets/walnut.jpg).
+ * `variant` mirrors the image differently so neighbouring boards do not repeat;
+ * `horizontal` turns the grain sideways for long low pieces.
+ */
+let walnutImage;
+const walnutTextures = [];
+export function walnut(variant = 0, horizontal = false) {
+  return once(`walnut|${variant % 4}|${horizontal}`, () => {
+    if (!walnutImage) {
+      walnutImage = new Image();
+      walnutImage.onload = () => walnutTextures.forEach((t) => (t.needsUpdate = true));
+      walnutImage.src = walnutUrl;
+    }
+    const t = new THREE.Texture(walnutImage);
+    walnutTextures.push(t);
+    if (walnutImage.complete && walnutImage.naturalWidth) t.needsUpdate = true;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    t.userData.mimeType = 'image/jpeg';
+    const fx = variant & 1, fy = (variant >> 1) & 1;
+    t.repeat.set(fx ? -1 : 1, fy ? -1 : 1);
+    t.offset.set(fx ? 1 : 0, fy ? 1 : 0);
+    if (horizontal) {
+      t.center.set(0.5, 0.5);
+      t.rotation = Math.PI / 2;
+    }
+    const tint = [1, 0.95, 1.04, 0.97][variant % 4];
+    return new THREE.MeshStandardMaterial({ map: t, color: new THREE.Color(tint, tint, tint), roughness: 0.5 });
+  });
+}
+
+let marbleSet;
+export function marble() {
+  return once('marble', () => {
+    marbleSet ??= marbleTextures();
+    return new THREE.MeshPhysicalMaterial({ map: marbleSet.map, roughnessMap: marbleSet.roughnessMap, roughness: 1, normalMap: marbleSet.normalMap, clearcoat: 0.6, clearcoatRoughness: 0.12 });
+  });
+}
+
+/** Upholstery: woven relief + sheen, which is what makes cloth read as cloth. `velvet` = soft, bright sheen. */
+export function fabric(color, { sheen = 0.6, repeat = 6, velvet = false } = {}) {
+  return once(`f|${color}|${sheen}|${repeat}|${velvet}`, () => {
     const t = tex.fabric();
     const normalMap = t.normalMap.clone();
     normalMap.repeat.set(repeat, repeat);
@@ -64,9 +107,9 @@ export function fabric(color, { sheen = 0.6, repeat = 6 } = {}) {
       roughnessMap,
       normalMap,
       normalScale: new THREE.Vector2(t.normalScale, t.normalScale),
-      sheen,
-      sheenRoughness: 0.75,
-      sheenColor: c.clone().lerp(new THREE.Color('#ffffff'), 0.35),
+      sheen: velvet ? 1 : sheen,
+      sheenRoughness: velvet ? 0.38 : 0.75,
+      sheenColor: c.clone().lerp(new THREE.Color(velvet ? '#9fb2ff' : '#ffffff'), velvet ? 0.55 : 0.35),
     });
   });
 }
@@ -222,7 +265,7 @@ const builders = {
   'dining-table'(g, o) {
     const w = o.width ?? 1.4, d = o.depth ?? 0.85, top = wood(o.color ?? '#ffffff');
     if (o.round) {
-      const topM = o.top === 'marble' ? mat(o.color ?? '#ebe8e3', { roughness: 0.18 }) : top;
+      const topM = o.top === 'marble' ? marble() : top;
       const sx = d / w; // oval tops: scale the round top in z
       cyl(g, w / 2, w / 2, 0.03, topM, 0, 0.72, 0, 64).scale.z = sx;
       if (o.base === 'tulip') {
@@ -487,8 +530,8 @@ const builders = {
   // the return run comes forward (+z) at the +x end. `chaise` = backless end length.
   sectional(g, o) {
     const W = o.width ?? 3.0, D = o.depth ?? 0.98, R = o.returnLength ?? 2.3, RD = o.returnDepth ?? D, chaise = o.chaise ?? 0;
-    const f = fabric(o.color ?? '#23305e', { sheen: 0.9 });
-    const dark = fabric(o.pillowColor ?? '#18203f', { sheen: 0.9 });
+    const f = fabric(o.color ?? '#23305e', { velvet: true, repeat: 10 });
+    const dark = fabric(o.pillowColor ?? '#18203f', { velvet: true, repeat: 10 });
     const legM = BLACK_METAL();
     const arm = 0.16, back = 0.2, base = 0.1, seatTop = 0.3;
     // Bases.
@@ -597,7 +640,7 @@ const builders = {
       new THREE.Vector3(0, h, reach * 0.7), new THREE.Vector3(0, h - 0.3, reach),
     ]);
     add(g, new THREE.TubeGeometry(curve, 64, 0.011, 8), steel, 0, 0, 0);
-    cyl(g, 0.21, 0.21, 0.22, mat(o.shade ?? '#d8792f', { roughness: 0.85, emissive: '#ff9a45', emissiveIntensity: 0.55 }), 0, h - 0.55, reach, 36);
+    cyl(g, 0.21, 0.21, 0.22, mat(o.shade ?? '#c9692a', { roughness: 0.85, emissive: '#ff9a45', emissiveIntensity: 0.55 }), 0, h - 0.55, reach, 36);
     lampLight(g, 0, h - 0.62, reach, 1.6, 3.6);
   },
   // Pedestal ("tulip") chair: one-piece shell on a round base.
@@ -615,7 +658,7 @@ const builders = {
   chandelier(g, o) {
     g.userData.hideInPlan = true;
     const y = o.y ?? 1.8, ceil = o.ceiling ?? 2.55, chrome = CHROME();
-    const bulb = mat('#fff3dc', { roughness: 0.2, emissive: '#ffd59a', emissiveIntensity: 1.6 });
+    const bulb = mat('#fff3dc', { roughness: 0.2, emissive: '#ffd59a', emissiveIntensity: 5 });
     cyl(g, 0.005, 0.005, ceil - y - 0.08, chrome, 0, y + 0.04, 0, 8).castShadow = false;
     cyl(g, 0.06, 0.06, 0.03, chrome, 0, ceil - 0.03, 0, 24);
     add(g, new THREE.SphereGeometry(0.05, 16, 12), chrome, 0, y, 0);
@@ -631,29 +674,64 @@ const builders = {
   },
   'christmas-tree'(g, o) {
     const h = o.height ?? 1.85, s = h / 1.85;
-    const needles = mat('#2d4a33', { roughness: 0.95 });
     const metal = BLACK_METAL();
     for (let i = 0; i < 4; i++) box(g, 0.03, 0.02, 0.5, metal, 0, 0, 0, 0.005).rotation.y = (i * Math.PI) / 2 + Math.PI / 4;
-    cyl(g, 0.03, 0.035, 0.3 * s, mat('#4a3628'), 0, 0, 0, 10);
-    const tiers = 6;
-    for (let i = 0; i < tiers; i++) {
-      const r = 0.52 * s * (1 - i / (tiers + 0.6)), th = 0.5 * s * (1 - i * 0.06);
-      add(g, new THREE.ConeGeometry(r, th, 18), needles, 0, (0.22 + i * 0.24) * s + th / 2, 0);
-    }
+    cyl(g, 0.02, 0.035, 1.7 * s, mat('#4a3628'), 0, 0, 0, 8);
+    // Branches: many drooping needle-clusters on spiral tiers, merged into two meshes (dark + lighter tips).
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const red = mat('#b51f2a', { roughness: 0.3, metalness: 0.3 }), gold = mat('#d1aa52', { roughness: 0.3, metalness: 0.8 });
-    const ball = once('baubleGeo', () => new THREE.SphereGeometry(0.035, 12, 8));
-    for (let i = 0; i < 30; i++) {
-      const t = rnd(), y = (0.3 + t * 1.3) * s, r = 0.5 * s * (1 - (y / s - 0.22) / 1.65) + 0.01, a = rnd() * Math.PI * 2;
-      add(g, ball, i % 2 ? red : gold, Math.cos(a) * r, y, Math.sin(a) * r).castShadow = false;
+    const dark = [], light = [], lights = [], baubles = [[], []];
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const levels = 16;
+    for (let l = 0; l < levels; l++) {
+      const t = l / (levels - 1);
+      const y = (0.28 + t * 1.42) * s;
+      const R = (0.56 * (1 - t) + 0.05) * s;
+      const n = Math.round(7 + 13 * (1 - t));
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + l * 0.7 + rnd() * 0.3;
+        const len = R * (0.8 + rnd() * 0.35);
+        const geo = new THREE.ConeGeometry(0.05 * s + len * 0.16, len, 7, 1);
+        geo.translate(0, len / 2, 0);
+        e.set(Math.PI / 2 + 0.25 + rnd() * 0.25, 0, 0);
+        q.setFromEuler(e);
+        const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a);
+        m4.compose(new THREE.Vector3(0, y, 0), qy.multiply(q), new THREE.Vector3(1, 1, 0.45));
+        geo.applyMatrix4(m4);
+        (rnd() > 0.35 ? dark : light).push(geo);
+        const tip = new THREE.Vector3(Math.sin(a) * len * 0.92, y - len * 0.3, Math.cos(a) * len * 0.92);
+        if (rnd() > 0.55) lights.push(new THREE.SphereGeometry(0.009, 6, 4).translate(tip.x * 0.8, tip.y + 0.03, tip.z * 0.8));
+        if (rnd() > 0.75) baubles[l % 2].push(new THREE.SphereGeometry(0.03 + rnd() * 0.012, 12, 8).translate(tip.x * 0.85, tip.y - 0.02, tip.z * 0.85));
+      }
     }
+    const branchMat = once('needles', () => new THREE.MeshStandardMaterial({ color: '#21402a', roughness: 0.92 }));
+    const tipMat = once('needleTips', () => new THREE.MeshStandardMaterial({ color: '#35603b', roughness: 0.9 }));
+    add(g, mergeGeometries(dark), branchMat, 0, 0, 0);
+    add(g, mergeGeometries(light), tipMat, 0, 0, 0);
+    if (lights.length) add(g, mergeGeometries(lights), mat('#fff4d6', { roughness: 0.3, emissive: '#ffd27a', emissiveIntensity: 4 }), 0, 0, 0).castShadow = false;
+    const red = mat('#b51f2a', { roughness: 0.25, metalness: 0.4 }), gold = mat('#d1aa52', { roughness: 0.25, metalness: 0.85 });
+    baubles.forEach((list, i) => list.length && (add(g, mergeGeometries(list), i ? red : gold, 0, 0, 0).castShadow = false));
     const star = new THREE.Shape();
     for (let i = 0; i < 10; i++) {
       const r = i % 2 ? 0.04 : 0.1, a = (i * Math.PI) / 5 + Math.PI / 2;
       i ? star.lineTo(Math.cos(a) * r, Math.sin(a) * r) : star.moveTo(Math.cos(a) * r, Math.sin(a) * r);
     }
-    add(g, new THREE.ExtrudeGeometry(star, { depth: 0.025, bevelEnabled: false }), mat('#c8222c', { roughness: 0.4 }), 0, 1.84 * s, -0.012);
+    add(g, new THREE.ExtrudeGeometry(star, { depth: 0.025, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1 }), mat('#c8222c', { roughness: 0.35 }), 0, 1.84 * s, -0.012);
+    lampLight(g, 0, 1.0 * s, 0, 0.6, 1.6);
+  },
+  // Ceiling-height air-conditioning grille (as above the hall doorway in the photos).
+  'ac-grille'(g, o) {
+    const w = o.width ?? 0.75, hgt = o.height ?? 0.18, y = o.y ?? 2.3;
+    const white = mat('#f1efe9', { roughness: 0.5 });
+    wallMounted(box(g, w, hgt, 0.015, white, 0, y - hgt / 2, 0.0075, 0.003));
+    for (let i = 1; i < 7; i++) wallMounted(box(g, w - 0.06, 0.006, 0.012, mat('#7d7a74', { roughness: 0.7 }), 0, y - hgt / 2 + (i * hgt) / 7 - 0.003, 0.012, 0.001));
+    wallMounted(box(g, 0.01, hgt - 0.03, 0.02, white, 0, y - hgt / 2 + 0.015, 0.012, 0.001));
+  },
+  // Light switch / thermostat plates.
+  switch(g, o) {
+    const y = o.y ?? 1.1, w = o.width ?? 0.085, hgt = o.height ?? 0.085;
+    wallMounted(box(g, w, hgt, 0.012, mat(o.color ?? '#f6f4ef', { roughness: 0.35 }), 0, y - hgt / 2, 0.006, 0.004));
+    if (o.screen) wallMounted(box(g, w * 0.5, hgt * 0.35, 0.004, mat('#2c3a33', { roughness: 0.2, emissive: '#3c5a48', emissiveIntensity: 0.3 }), 0, y, 0.013, 0.001));
   },
   // Long low sideboard (drawers left, doors right) with optional things on top.
   sideboard(g, o) {
@@ -679,16 +757,15 @@ const builders = {
   // Wall cladding of vertical panels: full height, so it is clipped with its wall in the cutaway.
   cladding(g, o) {
     const w = o.width ?? 3, h = o.height ?? 2.5, t = o.thickness ?? 0.02;
-    const m = wood(o.color ?? '#8a5c3e', 0.8);
     const n = Math.max(1, Math.round(w / (o.panel ?? 0.6))), pw = w / n;
-    for (let i = 0; i < n; i++) clipWithWall(box(g, pw - 0.005, h, t, m, -w / 2 + pw * (i + 0.5), 0, t / 2, 0.002));
+    for (let i = 0; i < n; i++) clipWithWall(box(g, pw - 0.005, h, t, walnut((i * 5 + 1) % 4), -w / 2 + pw * (i + 0.5), 0, t / 2, 0.002));
   },
   // Built-in walnut unit: open niche with lacquered shelves + tall closed cabinet over a low drawer.
   'wall-unit'(g, o) {
-    const wal = wood(o.color ?? '#8a5c3e', 0.8), lac = mat(o.shelfColor ?? '#e6d58f', { roughness: 0.35 });
+    const wal = walnut(2), walH = walnut(1, true), lac = mat(o.shelfColor ?? '#e6d58f', { roughness: 0.35 });
     const nw = o.nicheWidth ?? 0.45, cw = o.cabinetWidth ?? 0.62, d = o.depth ?? 0.34, h = o.height ?? 2.4;
     const x0 = -(nw + cw) / 2;
-    box(g, nw + cw, 0.4, d, wal, 0, 0, d / 2, 0.006); // low drawer
+    box(g, nw + cw, 0.4, d, walH, 0, 0, d / 2, 0.006); // low drawer
     box(g, nw + cw - 0.04, 0.006, 0.008, mat('#4a3324'), 0, 0.2, d + 0.001, 0.001);
     clipWithWall(box(g, 0.02, h - 0.4, d, wal, x0 + 0.01, 0.4, d / 2, 0.003));
     clipWithWall(box(g, nw, 0.03, d, lac, x0 + nw / 2, h - 0.03, d / 2, 0.003));
@@ -706,7 +783,7 @@ const builders = {
   // Low box with a black burner tray on top (a bio-ethanol fireplace, as in the photos).
   'fireplace-box'(g, o) {
     const w = o.width ?? 0.9, d = o.depth ?? 0.6, h = o.height ?? 0.36;
-    box(g, w, h, d, wood(o.color ?? '#8a5c3e', 0.8), 0, 0, 0, 0.006);
+    box(g, w, h, d, walnut(3, true), 0, 0, 0, 0.006);
     if (o.tray === false) return box(g, w - 0.04, 0.006, 0.008, mat('#4a3324'), 0, h / 2, d / 2 + 0.001, 0.001);
     box(g, w - 0.08, 0.012, d - 0.12, mat('#121212', { roughness: 0.4, metalness: 0.4 }), 0, h, 0, 0.003);
     box(g, w * 0.6, 0.02, 0.03, BLACK_METAL(), 0, h + 0.012, 0, 0.004);

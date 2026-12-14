@@ -3,6 +3,7 @@ import { Dollhouse } from './scene/Dollhouse.js';
 import { PROVENANCE } from './scene/materials.js';
 import { PanoramaViewer, partialPanoramaToEquirect } from './ui/PanoramaViewer.js';
 import { Lightbox } from './ui/Lightbox.js';
+import { exportModel, download } from './scene/exportModel.js';
 
 const $ = (sel) => document.querySelector(sel);
 const { layout, photos, unmatched } = loadLayout();
@@ -211,6 +212,32 @@ function renderLegend(mode) {
     .map((p) => `<span class="legend-item" title="${p.help}"><span class="swatch" style="background:${p.color}"></span>${p.label}</span>`)
     .join('');
 }
+
+// 3D file export -------------------------------------------------------------
+const exportBtn = $('#export-btn'), exportMenu = $('#export-menu');
+exportBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  exportMenu.hidden = !exportMenu.hidden;
+});
+document.addEventListener('click', (e) => !exportMenu.contains(e.target) && (exportMenu.hidden = true));
+exportMenu.addEventListener('click', async (e) => {
+  const format = e.target.closest('button')?.dataset.format;
+  if (!format) return;
+  exportMenu.hidden = true;
+  exportBtn.disabled = true;
+  exportBtn.textContent = 'Exporting…';
+  try {
+    const blob = await exportModel(dollhouse, format);
+    const slug = (layout.name ?? 'apartment').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    download(blob, `${slug || 'apartment'}.${format}`);
+  } catch (err) {
+    console.error(err);
+    alert(`Sorry, the export failed: ${err.message}`);
+  } finally {
+    exportBtn.disabled = false;
+    exportBtn.textContent = '⤓ 3D file';
+  }
+});
 
 window.addEventListener('keydown', (e) => {
   if (pano.isOpen || !$('#lightbox').hidden) return;

@@ -46,8 +46,13 @@ function rng(seed) {
 // Map helpers
 // ---------------------------------------------------------------------------
 
+// Textures live on a canvas (not a DataTexture) so the 3D-file exporters (glTF, USDZ) can save them.
 function makeTexture(data, size, srgb) {
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), size, size), 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.flipY = false; // row 0 at v = 0, as the generators assume
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
@@ -91,7 +96,7 @@ function packGray(values, size) {
 // ---------------------------------------------------------------------------
 
 /** Oak plank floor. One texture tile = 8 planks across. */
-export function plankTextures({ base = [196, 160, 120], size = 1024, rows = 8, seed = 7 } = {}) {
+export function plankTextures({ base = [196, 160, 120], size = 1024, rows = 8, seed = 7, style = 'oak', lengths = [0.42, 0.5], tones = [0.82, 0.26] } = {}) {
   const r = rng(seed);
   const col = new Uint8Array(size * size * 4);
   const rough = new Float32Array(size * size);
@@ -105,9 +110,9 @@ export function plankTextures({ base = [196, 160, 120], size = 1024, rows = 8, s
     const start = x;
     while (x < start + size) {
       ends.push(x);
-      x += size * (0.42 + r() * 0.5);
+      x += size * (lengths[0] + r() * lengths[1]);
     }
-    rowsData.push({ ends, planks: ends.map(() => ({ tone: 0.82 + r() * 0.26, warm: (r() - 0.5) * 0.08, s: Math.floor(r() * 1000) })) });
+    rowsData.push({ ends, planks: ends.map(() => ({ tone: tones[0] + r() * tones[1], warm: (r() - 0.5) * 0.08, s: Math.floor(r() * 1000) })) });
   }
   for (let y = 0; y < size; y++) {
     const row = Math.floor(y / ph);
@@ -126,10 +131,22 @@ export function plankTextures({ base = [196, 160, 120], size = 1024, rows = 8, s
       const u = x / size, v = y / size;
       // Grain: stripes running along the plank, warped by low-frequency noise.
       const warp = fbm(u, v, 4, 16, 3, p.s) * 9;
-      const rings = 0.5 + 0.5 * Math.sin((ly / ph) * 22 + warp + p.s);
+      let rings, g;
       const fine = fbm(u, v, 64, 512, 2, p.s + 3);
       const blotch = fbm(u, v, 8, 8, 3, 99);
-      const g = 0.9 + rings * 0.07 + (fine - 0.5) * 0.12 + (blotch - 0.5) * 0.1;
+      if (style === 'ash') {
+        // Ash / white-oak look: pale board with crisp darker "cathedral" grain lines.
+        const across = ly / ph - 0.5;
+        const arch = Math.abs(across + 0.28 * Math.sin((lx / e1) * Math.PI * 2 + p.s)) * 3.2;
+        const phase = arch * 9 + warp * 0.5 + (lx / e1) * 2.5;
+        const line = Math.pow(0.5 + 0.5 * Math.sin(phase * Math.PI), 10);
+        const flecks = Math.pow(fbm(u, v, 16, 256, 2, p.s + 9), 3);
+        rings = line;
+        g = 0.97 - line * 0.2 - flecks * 0.12 + (fine - 0.5) * 0.06 + (blotch - 0.5) * 0.05;
+      } else {
+        rings = 0.5 + 0.5 * Math.sin((ly / ph) * 22 + warp + p.s);
+        g = 0.9 + rings * 0.07 + (fine - 0.5) * 0.12 + (blotch - 0.5) * 0.1;
+      }
       const t = p.tone * g;
       const i = y * size + x;
       col[i * 4] = Math.min(255, base[0] * t * (1 + p.warm));
@@ -148,6 +165,29 @@ export function plankTextures({ base = [196, 160, 120], size = 1024, rows = 8, s
     }
   }
   return { map: makeTexture(col, size, true), roughnessMap: packGray(rough, size), normalMap: normalFromHeight(height, size, 2.2), normalScale: 0.7 };
+}
+
+/** Polished white marble with soft grey veins (tileable). */
+export function marbleTextures({ size = 1024, base = [238, 235, 230], vein = [150, 150, 154], seed = 17 } = {}) {
+  const col = new Uint8Array(size * size * 4);
+  const rough = new Float32Array(size * size);
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const u = x / size, v = y / size;
+      const w = fbm(u, v, 3, 3, 5, seed);
+      const w2 = fbm(u, v, 6, 6, 4, seed + 4);
+      const main = Math.pow(1 - Math.abs(Math.sin((u + v * 0.6) * Math.PI * 2 + w * 9)), 14);
+      const thin = Math.pow(1 - Math.abs(Math.sin((u * 0.4 - v) * Math.PI * 4 + w2 * 12)), 40) * 0.6;
+      const cloud = fbm(u, v, 8, 8, 4, seed + 8);
+      const k = Math.min(1, main * 0.85 + thin) * (0.55 + cloud * 0.6);
+      const i = y * size + x;
+      for (let c = 0; c < 3; c++) col[i * 4 + c] = base[c] * (0.97 + (cloud - 0.5) * 0.05) * (1 - k) + vein[c] * k;
+      col[i * 4 + 3] = 255;
+      height[i] = cloud * 0.02;
+      rough[i] = 0.12 + cloud * 0.06;
+    }
+  return { map: makeTexture(col, size, true), roughnessMap: packGray(rough, size), normalMap: normalFromHeight(height, size, 0.5), normalScale: 0.2 };
 }
 
 /** Square tiles with recessed grout. */

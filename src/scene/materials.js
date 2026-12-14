@@ -12,7 +12,8 @@ const floorSets = {};
 const FLOORS = {
   oak: () => plankTextures({ base: [198, 163, 124] }),
   'oak-dark': () => plankTextures({ base: [128, 94, 66], seed: 21 }),
-  'oak-light': () => plankTextures({ base: [218, 192, 158], seed: 31 }),
+  // Pale ash-look boards, ~20 cm wide and 1.4–2.3 m long, laid over a 2.4 m texture tile.
+  'oak-light': () => ({ ...plankTextures({ base: [232, 208, 176], seed: 31, rows: 12, style: 'ash', lengths: [0.6, 0.35], tones: [0.93, 0.12] }), metres: 2.4 }),
   'tile-grey': () => tileTextures({ n: 3, base: [196, 197, 196], grout: [150, 150, 148] }),
   'tile-warm': () => tileTextures({ n: 5, base: [222, 214, 200], grout: [176, 168, 156], gloss: 0.3 }),
   'tile-white': () => tileTextures({ n: 8, base: [238, 238, 236], grout: [196, 196, 192], gloss: 0.15 }),
@@ -22,6 +23,10 @@ const FLOORS = {
 export function floorMaterial(kind = 'oak') {
   if (!FLOORS[kind]) kind = 'oak';
   const set = (floorSets[kind] ??= FLOORS[kind]());
+  if (set.metres && !set.scaled) {
+    set.scaled = true;
+    for (const t of [set.map, set.roughnessMap, set.normalMap]) t.repeat.setScalar(TEXTURE_METRES / set.metres);
+  }
   return new THREE.MeshStandardMaterial({
     map: set.map,
     roughnessMap: set.roughnessMap,

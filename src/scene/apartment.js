@@ -151,6 +151,9 @@ class WallSide {
       }
     }
     for (const o of openings) if (o.type === 'window' && o.curtains) this.addCurtains(o);
+    // Stepped ceiling cornice (seen in the photos); it disappears with the wall top in the cutaway.
+    this.addSlab(side.from, side.to, H - 0.075, H, 0, 0.022, trimMat);
+    this.addSlab(side.from, side.to, H - 0.035, H, 0, 0.048, trimMat);
     this.setHeight(H, true);
   }
 

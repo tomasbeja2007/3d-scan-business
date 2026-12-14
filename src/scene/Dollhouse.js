@@ -7,6 +7,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { buildApartment, wallCapMat } from './apartment.js';
 import { loadPanoramaTexture } from './materials.js';
 import { loadScan } from './scan.js';
@@ -137,6 +138,10 @@ export class Dollhouse {
     gtao.blendIntensity = 1;
     gtao.enabled = quality !== 'low';
     composer.addPass(gtao);
+    // Soft glow around light bulbs and lit shades (only very bright pixels bloom).
+    const bloom = (this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.35, 2.6));
+    bloom.enabled = quality !== 'low';
+    composer.addPass(bloom);
     composer.addPass(new OutputPass());
     this.frameTimes = [];
 
@@ -199,6 +204,7 @@ export class Dollhouse {
     if (avg > 1 / 28) {
       console.info(`[quality] ${(1 / avg).toFixed(0)} fps: switching to low quality (no ambient occlusion).`);
       this.gtao.enabled = false;
+      this.bloom.enabled = false;
       this.pixelRatio = 1;
       this.renderer.setPixelRatio(1);
       this.composer.setPixelRatio(1);
