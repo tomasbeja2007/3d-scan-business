@@ -55,6 +55,21 @@ on slow devices. Force a level with `?quality=high` or `?quality=low` in the URL
 **Credits.** The indoor HDR environment ("apartment") is from [Poly Haven](https://polyhaven.com) (CC0),
 loaded via [`@pmndrs/assets`](https://github.com/pmndrs/assets). All other textures are generated in code.
 
+## Take the model with you (3D file)
+
+The **⤓ 3D file** button in the toolbar downloads the whole dollhouse as a standard 3D file. Ready-made
+copies are in [`exports/`](exports/):
+
+- **`my-apartment.glb`** (glTF binary, ~20 MB): open it in Windows 3D Viewer, Blender
+  (File → Import → glTF), SketchUp, Unity/Unreal, or drag it into an online glTF viewer.
+- **`my-apartment.usdz`** (~38 MB): open it on an iPhone, iPad or Mac (Quick Look). On iPhone and iPad,
+  tap the AR button to place the apartment on a table or floor.
+
+The file contains all the rooms with full-height walls, doors, windows, curtains, floors and furniture,
+with their materials and textures, and the lamps as lights in the `.glb`. Ceilings are left out so you can
+look in. Units are metres, Y is up, the floor is at y = 0, and the model is centred on the origin. Each room
+is its own named group. Re-export after changing `apartment/` to refresh the files.
+
 ## What is real and what is not
 
 A single panorama and a handful of photos **do not contain enough information** to measure an

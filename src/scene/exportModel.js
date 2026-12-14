@@ -30,7 +30,12 @@ function snapshot(dollhouse) {
     if (r.scan) setVis(r.scan.group, false);
   }
   root.updateMatrixWorld(true);
+  // userData holds app state (rooms, walls, materials) that neither clone() nor
+  // the exporters can serialise, so it is left behind.
+  const userData = [];
+  root.traverse((o) => { userData.push([o, o.userData]); o.userData = {}; });
   const copy = root.clone(true);
+  for (const [o, d] of userData) o.userData = d;
   // Restore the live dollhouse.
   for (const [o, v] of saved.reverse()) o.visible = v;
   rooms.forEach((r, i) => {
