@@ -1,0 +1,399 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildApartment } from './apartment.js';
+import { loadPanoramaTexture } from './materials.js';
+
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const CUTAWAY_HEIGHT = 0.38;
+const PLAN_CUT_HEIGHT = 1.2; // architectural floor plans cut walls at ~1.2 m so doors & windows show
+
+export class Dollhouse {
+  constructor(container, layout, photos, { onSelect, onHover, onOpenPanorama } = {}) {
+    this.container = container;
+    this.layout = layout;
+    this.onSelect = onSelect ?? (() => {});
+    this.onHover = onHover ?? (() => {});
+    this.onOpenPanorama = onOpenPanorama ?? (() => {});
+    this.mode = 'photo';
+    this.cutaway = true;
+    this.selected = null;
+    this.hovered = null;
+
+    // Renderer -------------------------------------------------------------
+    const renderer = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.localClippingEnabled = true;
+    container.appendChild(renderer.domElement);
+
+    this.labels = new CSS2DRenderer();
+    this.labels.domElement.className = 'labels-layer';
+    container.appendChild(this.labels.domElement);
+
+    // Scene ----------------------------------------------------------------
+    const scene = (this.scene = new THREE.Scene());
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.55;
+
+    const { root, rooms, bounds } = buildApartment(layout, photos);
+    this.rooms = rooms;
+    this.root = root;
+    this.bounds = bounds;
+    scene.add(root);
+    const center = (this.center = bounds.getCenter(new THREE.Vector3()));
+    const size = (this.size = bounds.getSize(new THREE.Vector3()));
+    this.radius = Math.hypot(size.x, size.z) / 2;
+
+    scene.add(new THREE.HemisphereLight('#ffffff', '#cfc6b8', 1.1));
+    const sun = (this.sun = new THREE.DirectionalLight('#fff4e5', 2.4));
+    sun.position.set(center.x - 6, 14, center.z + 9);
+    sun.target.position.copy(center);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    const r = this.radius + 2;
+    Object.assign(sc, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 40 });
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    sun.shadow.radius = 4;
+    scene.add(sun, sun.target);
+
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.14 }));
+    ground.position.set(center.x, -0.163, center.z);
+    ground.receiveShadow = true;
+    scene.add(ground);
+    this.ground = ground;
+
+    // Camera & controls ----------------------------------------------------
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.05, 200);
+    const controls = (this.controls = new OrbitControls(this.camera, renderer.domElement));
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 2.5;
+    controls.maxDistance = this.radius * 10;
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(84);
+    controls.screenSpacePanning = false;
+    controls.zoomToCursor = true;
+
+    this.tween = null;
+    this.timer = new THREE.Timer();
+
+    // Picking --------------------------------------------------------------
+    this.raycaster = new THREE.Raycaster();
+    this.pointer = new THREE.Vector2();
+    this.pointerDirty = false;
+    this.downAt = null;
+    const el = renderer.domElement;
+    el.addEventListener('pointermove', (e) => this.setPointer(e));
+    el.addEventListener('pointerdown', (e) => (this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() }));
+    el.addEventListener('pointerup', (e) => this.handleClick(e));
+    el.addEventListener('pointerleave', () => this.setHover(null));
+    for (const room of rooms) {
+      room.labelEl.addEventListener('click', () => this.onSelect(room));
+      room.labelEl.addEventListener('pointerenter', () => this.setHover(room));
+      room.labelEl.addEventListener('pointerleave', () => this.setHover(null));
+    }
+
+    new ResizeObserver(() => this.resize()).observe(container);
+    this.resize();
+    const start = this.overviewPose();
+    controls.target.copy(start.target);
+    this.camera.position.copy(start.position);
+    controls.update();
+    this.loadPanoramas();
+    this.setMode('photo');
+    renderer.setAnimationLoop(() => this.frame());
+  }
+
+  async loadPanoramas() {
+    const maxW = Math.min(this.renderer.capabilities.maxTextureSize, 8192);
+    await Promise.all(
+      this.rooms.filter((r) => r.hasPanorama()).map(async (room) => {
+        try {
+          const tex = await loadPanoramaTexture(room.panoramaUrl, maxW);
+          room.setPanoramaTexture(tex);
+          room.setMode(this.mode);
+          if (Math.abs(tex.userData.aspect - 2) > 0.05) console.warn(`[panorama] ${room.id}: aspect ratio is ${tex.userData.aspect.toFixed(2)}:1, expected 2:1 (equirectangular).`);
+        } catch (err) {
+          console.error(err);
+        }
+      })
+    );
+  }
+
+  // Views -------------------------------------------------------------------
+  overviewPose(azimuthDeg = 35, polarDeg = 52) {
+    const target = this.center.clone().setY(0.4);
+    // Fit the model horizontally too, so portrait phone screens still see the whole apartment.
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const dist = Math.max(this.radius * 2.15 + 2.5, (this.radius * 1.1) / (tanHalf * this.camera.aspect));
+    const sph = new THREE.Spherical(dist, THREE.MathUtils.degToRad(polarDeg), THREE.MathUtils.degToRad(azimuthDeg));
+    return { target, position: target.clone().add(new THREE.Vector3().setFromSpherical(sph)) };
+  }
+
+  currentAzimuth() {
+    const off = this.camera.position.clone().sub(this.controls.target);
+    return THREE.MathUtils.radToDeg(Math.atan2(off.x, off.z));
+  }
+
+  showOverview() {
+    this.flyTo(this.overviewPose(this.currentAzimuth()));
+  }
+
+  showFloorPlan() {
+    const target = this.center.clone().setY(0);
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    // Leave room for the top bar and toolbar, and account for wall height (closer to the camera).
+    const fit = Math.max(this.size.z + 3, (this.size.x + 1.5) / this.camera.aspect) / 2;
+    const dist = fit / Math.tan(fov / 2) + PLAN_CUT_HEIGHT;
+    this.flyTo({ target, position: target.clone().add(new THREE.Vector3(0, dist, 0.001)) });
+  }
+
+  focusRoom(room) {
+    const { width: w, depth: d } = room.rect;
+    const target = room.center.clone().setY(0.6);
+    const dist = Math.max(w, d / Math.max(this.camera.aspect, 0.6)) * 1.25 + 3.2;
+    const az = THREE.MathUtils.degToRad(this.currentAzimuth());
+    const polar = THREE.MathUtils.degToRad(46);
+    const position = target.clone().add(new THREE.Vector3().setFromSpherical(new THREE.Spherical(dist, polar, az)));
+    this.flyTo({ target, position });
+  }
+
+  flyTo({ target, position }, duration = 1.1) {
+    this.tween = {
+      t: 0,
+      duration,
+      fromT: this.controls.target.clone(),
+      fromP: this.camera.position.clone(),
+      toT: target,
+      toP: position,
+    };
+  }
+
+  // Interaction -------------------------------------------------------------
+  setPointer(e) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    this.pointerDirty = true;
+  }
+
+  pick() {
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObject(this.root, true);
+    for (const h of hits) {
+      if (!h.object.visible || !h.object.userData.roomId) continue;
+      if (h.object.userData.kind === 'wall' && h.object.material?.transparent) continue; // window glass
+      const room = this.rooms.find((r) => r.id === h.object.userData.roomId);
+      return { room, kind: h.object.userData.kind };
+    }
+    return null;
+  }
+
+  handleClick(e) {
+    if (!this.downAt) return;
+    const moved = Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y);
+    this.downAt = null;
+    if (moved > 6) return; // that was a drag
+    this.setPointer(e);
+    const hit = this.pick();
+    if (!hit) return this.onSelect(null);
+    if (hit.kind === 'panorama-marker') {
+      if (hit.room !== this.selected) this.onSelect(hit.room);
+      return this.onOpenPanorama(hit.room);
+    }
+    this.onSelect(hit.room);
+  }
+
+  setHover(room) {
+    if (this.hovered === room) return;
+    this.hovered = room;
+    this.renderer.domElement.style.cursor = room ? 'pointer' : '';
+    this.onHover(room);
+    this.refreshHighlights();
+  }
+
+  select(room) {
+    this.selected = room;
+    for (const r of this.rooms) r.labelEl.classList.toggle('is-selected', r === room);
+    this.refreshHighlights();
+    if (room) this.focusRoom(room);
+  }
+
+  refreshHighlights() {
+    for (const r of this.rooms) {
+      r.highlightTarget = r === this.selected ? 0.16 : r === this.hovered ? 0.1 : 0;
+      r.labelEl.classList.toggle('is-hovered', r === this.hovered);
+      if (r.marker) r.marker.scale.setScalar(r === this.selected ? 1.25 : 1);
+    }
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    for (const r of this.rooms) r.setMode(mode);
+  }
+
+  setCutaway(on) {
+    this.cutaway = on;
+  }
+
+  // Loop ----------------------------------------------------------------------
+  resize() {
+    const { clientWidth: w, clientHeight: h } = this.container;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h);
+    this.labels.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  updateCutaway(dt) {
+    const cam = this.camera.position;
+    const toTarget = cam.clone().sub(this.controls.target);
+    const elevation = Math.atan2(toTarget.y, Math.hypot(toTarget.x, toTarget.z));
+    const topDown = elevation > THREE.MathUtils.degToRad(72);
+    const k = Math.min(1, dt * 7);
+    for (const room of this.rooms) {
+      for (const wall of room.walls) {
+        let target = wall.height;
+        if (this.cutaway && topDown) target = PLAN_CUT_HEIGHT;
+        else if (this.cutaway) {
+          const mid = wall.midpoint;
+          const toCam = new THREE.Vector3(cam.x - mid.x, 0, cam.z - mid.z).normalize();
+          if (toCam.dot(wall.side.n) < -0.08) target = CUTAWAY_HEIGHT;
+        }
+        wall.setHeight(wall.current + (target - wall.current) * k);
+      }
+    }
+  }
+
+  frame() {
+    this.timer.update();
+    const dt = Math.min(this.timer.getDelta(), 0.1);
+    if (this.tween) {
+      const tw = this.tween;
+      tw.t += dt / tw.duration;
+      const k = ease(Math.min(tw.t, 1));
+      this.controls.target.lerpVectors(tw.fromT, tw.toT, k);
+      this.camera.position.lerpVectors(tw.fromP, tw.toP, k);
+      if (tw.t >= 1) this.tween = null;
+    }
+    this.controls.enabled = !this.tween;
+    this.controls.update();
+    if (this.pointerDirty) {
+      this.pointerDirty = false;
+      this.setHover(this.pick()?.room ?? null);
+    }
+    this.updateCutaway(dt);
+    for (const r of this.rooms) r.update(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.labels.render(this.scene, this.camera);
+  }
+
+  // Placeholder panoramas -----------------------------------------------------
+  /**
+   * Render a 360° equirectangular image of the 3D model from a room's
+   * panorama point. Used ONLY when you have not supplied a real panorama yet,
+   * so the viewer can be tried end-to-end. Returns a blob URL.
+   */
+  async renderPlaceholderPanorama(room, width = 2048) {
+    const renderer = this.renderer;
+    const scene = this.scene;
+    const point = room.panoramaPoint ?? room.center.clone().setY(1.5);
+
+    // Make the model look like an enclosed room.
+    const saved = this.rooms.map((r) => ({ r, h: r.walls.map((w) => w.current) }));
+    for (const r of this.rooms) {
+      r.setMode('clean');
+      r.ceiling.visible = true;
+      r.highlight.visible = false;
+      if (r.marker) r.marker.visible = false;
+      for (const w of r.walls) w.setHeight(w.height, true);
+    }
+    const prevBg = scene.background;
+    scene.background = new THREE.Color('#e6eef5');
+    const lamp = new THREE.PointLight('#fff1dc', 9, 0, 1.6);
+    lamp.position.set(room.center.x, this.layout.wallHeight - 0.25, room.center.z);
+    scene.add(lamp);
+    this.ground.visible = false;
+
+    const cubeRT = new THREE.WebGLCubeRenderTarget(1024, { type: THREE.HalfFloatType });
+    const cubeCam = new THREE.CubeCamera(0.05, 100, cubeRT);
+    cubeCam.position.copy(point);
+    cubeCam.update(renderer, scene);
+
+    // Restore the dollhouse.
+    scene.remove(lamp);
+    scene.background = prevBg;
+    this.ground.visible = true;
+    for (const { r, h } of saved) {
+      r.ceiling.visible = false;
+      if (r.marker) r.marker.visible = true;
+      r.walls.forEach((w, i) => w.setHeight(h[i], true));
+      r.setMode(this.mode);
+    }
+
+    // Cube map -> equirectangular, with tone mapping + sRGB encoding baked in.
+    const height = width / 2;
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const quadScene = new THREE.Scene();
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const material = new THREE.ShaderMaterial({
+      uniforms: { cube: { value: cubeRT.texture }, heading: { value: THREE.MathUtils.degToRad(room.panoramaHeading) }, exposure: { value: 1.05 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: /* glsl */ `
+        uniform samplerCube cube; uniform float heading; uniform float exposure; varying vec2 vUv;
+        #define PI 3.141592653589793
+        vec3 neutral(vec3 color) {
+          const float startCompression = 0.8 - 0.04; const float desaturation = 0.15;
+          color *= exposure;
+          float x = min(color.r, min(color.g, color.b));
+          float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+          color -= offset;
+          float peak = max(color.r, max(color.g, color.b));
+          if (peak < startCompression) return color;
+          const float d = 1.0 - startCompression;
+          float newPeak = 1.0 - d * d / (peak + d - startCompression);
+          color *= newPeak / peak;
+          float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+          return mix(color, vec3(newPeak), g);
+        }
+        vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+        void main() {
+          float phi = (vUv.x - 0.5) * 2.0 * PI + heading;
+          float theta = (vUv.y - 0.5) * PI;
+          vec3 d = vec3(sin(phi) * cos(theta), sin(theta), -cos(phi) * cos(theta));
+          vec3 c = textureCube(cube, d).rgb;
+          gl_FragColor = vec4(toSRGB(clamp(neutral(c), 0.0, 1.0)), 1.0);
+        }`,
+      depthTest: false,
+      depthWrite: false,
+    });
+    quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+    renderer.setRenderTarget(target);
+    renderer.render(quadScene, quadCam);
+    renderer.setRenderTarget(null);
+
+    const pixels = new Uint8Array(width * height * 4);
+    renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(width, height);
+    const row = width * 4;
+    for (let y = 0; y < height; y++) img.data.set(pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+    ctx.putImageData(img, 0, 0);
+
+    cubeRT.dispose();
+    target.dispose();
+    material.dispose();
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+    return URL.createObjectURL(blob);
+  }
+}
