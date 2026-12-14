@@ -11,6 +11,7 @@
     "check-photos": "node scripts/check-photos.mjs"
   },
   "dependencies": {
+    "@pmndrs/assets": "^1.7.0",
     "marzipano": "^0.10.2",
     "three": "^0.187.0"
   },

@@ -44,8 +44,16 @@ into the room gallery. Full instructions: [`apartment/README.md`](apartment/READ
 | Furniture | Stylised procedural models (sofa, bed, kitchen units…) placed where items appear in the photos |
 | 360° viewer | [Marzipano](https://www.marzipano.net/) |
 | Rooms without a panorama | A placeholder 360° view is rendered from the 3D model and clearly labelled as such |
+| Realism | Ambient occlusion (GTAO), an indoor HDR environment for lighting and reflections, soft sun shadows, lamp lights, and procedural PBR materials (oak planks, tiles, wood grain, fabric sheen) generated in the browser |
+| Architectural detail | Skirting boards, door frames, open door leaves, window sills, mullions and curtains are generated from the openings. Wall-mounted items hide when their wall is cut away |
 
 Stack: Vite + plain JavaScript + Three.js + Marzipano. No backend, database or build server.
+
+**Rendering quality.** By default the app checks the frame rate and turns off ambient occlusion
+on slow devices. Force a level with `?quality=high` or `?quality=low` in the URL.
+
+**Credits.** The indoor HDR environment ("apartment") is from [Poly Haven](https://polyhaven.com) (CC0),
+loaded via [`@pmndrs/assets`](https://github.com/pmndrs/assets). All other textures are generated in code.
 
 ## What is real and what is not
 
@@ -84,7 +92,7 @@ All values are in metres. `x` grows to the east (right on the plan) and `z` to t
     "name": "Living room",
     "rect": { "x": 0, "z": 3.84, "width": 6.32, "depth": 4.4 }, // interior, wall to wall
     "source": "inferred",
-    "floor": "oak",                // oak | oak-dark | tile-grey | tile-warm | tile-white | concrete
+    "floor": "oak",                // oak | oak-light | oak-dark | tile-grey | tile-warm | tile-white | concrete
     "wallColor": "#ebe6de",
     "panorama": { "x": 3.2, "z": 6.0, "cameraHeight": 1.5, "heading": 0 },
     //   x/z: where the panorama was taken; heading: compass direction of the image centre
@@ -103,10 +111,13 @@ All values are in metres. `x` grows to the east (right on the plan) and `z` to t
 }
 ```
 
-Furniture types: `sofa`, `armchair`, `coffee-table`, `tv-unit`, `bookshelf`, `dining-table`
-(`chairs`, `round`), `chair`, `rug`, `bed`, `nightstand`, `wardrobe`, `shoe-cabinet`, `desk`,
-`kitchen-counter` (`sink`, `hob`, `wallCabinets`), `fridge`, `bathtub`, `shower`, `toilet`,
-`vanity`, `washing-machine`, `plant`, `floor-lamp`. Rotation in degrees: 0 = front faces south,
+Furniture types: `sofa` (`pillows`), `armchair`, `coffee-table`, `tv-unit`, `bookshelf`, `dining-table`
+(`chairs`, `round`), `chair`, `rug`, `bed` (`accent`, `frame`), `nightstand`, `wardrobe`, `shoe-cabinet`, `desk`,
+`kitchen-counter` (`sink`, `sinkAt`, `hob`, `hobAt`, `wallCabinets`, `top`), `fridge`, `bathtub`, `shower`, `toilet`,
+`vanity`, `washing-machine`, `plant` (`scale`, `pot`), `floor-lamp`, `wall-art` (`y`, `width`, `height`, `seed`, `frame`).
+
+Opening extras: windows take `"curtains": true` or a colour; interior doors take `swingInto` (room id),
+`hinge` (`start`/`end`) and `openAngle`. Rotation in degrees: 0 = front faces south,
 90 = east, 180 = north, -90 = west.
 
 ## Project structure
@@ -119,7 +130,8 @@ src/
   scene/Dollhouse.js    renderer, lighting, camera, picking, cutaway, placeholder panoramas
   scene/apartment.js    rooms, floors, walls with openings
   scene/furniture.js    procedural furniture
-  scene/materials.js    floor textures, panorama projection shader, provenance colours
+  scene/materials.js    floor materials, panorama projection shader, provenance colours
+  scene/textures.js     procedural PBR textures (colour, roughness, normal maps)
   ui/                   Marzipano viewer, photo lightbox
 scripts/check-photos.mjs
 ```

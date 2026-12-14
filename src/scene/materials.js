@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { plankTextures, tileTextures } from './textures.js';
 
 // ---------------------------------------------------------------------------
 // Procedural floor textures (used when a room has no photo texture, and in
@@ -7,83 +8,28 @@ import * as THREE from 'three';
 
 export const TEXTURE_METRES = 1.6;
 
-function seeded(seed) {
-  return () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-}
+const floorSets = {};
+const FLOORS = {
+  oak: () => plankTextures({ base: [198, 163, 124] }),
+  'oak-dark': () => plankTextures({ base: [128, 94, 66], seed: 21 }),
+  'oak-light': () => plankTextures({ base: [218, 192, 158], seed: 31 }),
+  'tile-grey': () => tileTextures({ n: 3, base: [196, 197, 196], grout: [150, 150, 148] }),
+  'tile-warm': () => tileTextures({ n: 5, base: [222, 214, 200], grout: [176, 168, 156], gloss: 0.3 }),
+  'tile-white': () => tileTextures({ n: 8, base: [238, 238, 236], grout: [196, 196, 192], gloss: 0.15 }),
+  concrete: () => tileTextures({ n: 1, base: [178, 176, 172], grout: [178, 176, 172], gloss: 0.6, mottle: 0.25 }),
+};
 
-function canvasTexture(draw, size = 1024) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  draw(c.getContext('2d'), size);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  return t;
-}
-
-function oak(base = [182, 146, 108]) {
-  return canvasTexture((g, s) => {
-    const rnd = seeded(7);
-    const rows = 9; // plank width ≈ 18 cm
-    const ph = s / rows;
-    for (let r = 0; r < rows; r++) {
-      let x = -rnd() * s;
-      while (x < s) {
-        const len = s * (0.45 + rnd() * 0.5);
-        const k = 0.86 + rnd() * 0.22;
-        g.fillStyle = `rgb(${base[0] * k | 0},${base[1] * k | 0},${base[2] * k | 0})`;
-        g.fillRect(x, r * ph, len, ph);
-        // grain
-        g.globalAlpha = 0.08;
-        for (let i = 0; i < 14; i++) {
-          g.strokeStyle = rnd() > 0.5 ? '#3b2a1c' : '#fff3e0';
-          g.lineWidth = 0.6 + rnd() * 1.4;
-          g.beginPath();
-          const y = r * ph + rnd() * ph;
-          g.moveTo(x, y);
-          g.bezierCurveTo(x + len * 0.3, y + (rnd() - 0.5) * 8, x + len * 0.6, y + (rnd() - 0.5) * 8, x + len, y);
-          g.stroke();
-        }
-        g.globalAlpha = 1;
-        g.fillStyle = 'rgba(60,40,25,0.55)';
-        g.fillRect(x, r * ph, 1.5, ph);
-        x += len;
-      }
-      g.fillStyle = 'rgba(60,40,25,0.5)';
-      g.fillRect(0, r * ph, s, 1.5);
-    }
-  });
-}
-
-function tiles(n, base, grout) {
-  return canvasTexture((g, s) => {
-    const rnd = seeded(11);
-    const t = s / n;
-    g.fillStyle = grout;
-    g.fillRect(0, 0, s, s);
-    for (let i = 0; i < n; i++)
-      for (let j = 0; j < n; j++) {
-        const k = 0.95 + rnd() * 0.08;
-        g.fillStyle = `rgb(${base[0] * k | 0},${base[1] * k | 0},${base[2] * k | 0})`;
-        g.fillRect(i * t + 2, j * t + 2, t - 4, t - 4);
-      }
-  });
-}
-
-const floorTextures = {};
 export function floorMaterial(kind = 'oak') {
-  const makers = {
-    oak: () => oak(),
-    'oak-dark': () => oak([120, 88, 62]),
-    'tile-grey': () => tiles(4, [200, 202, 203], '#9a9c9d'),
-    'tile-warm': () => tiles(6, [214, 204, 190], '#a89c8c'),
-    'tile-white': () => tiles(8, [236, 236, 234], '#b9b9b6'),
-    concrete: () => tiles(1, [176, 174, 170], '#b0aeaa'),
-  };
-  if (!makers[kind]) kind = 'oak';
-  floorTextures[kind] ??= makers[kind]();
-  return new THREE.MeshStandardMaterial({ map: floorTextures[kind], roughness: 0.7 });
+  if (!FLOORS[kind]) kind = 'oak';
+  const set = (floorSets[kind] ??= FLOORS[kind]());
+  return new THREE.MeshStandardMaterial({
+    map: set.map,
+    roughnessMap: set.roughnessMap,
+    normalMap: set.normalMap,
+    normalScale: new THREE.Vector2(set.normalScale, set.normalScale),
+    roughness: 1,
+    envMapIntensity: 0.9,
+  });
 }
 
 // ---------------------------------------------------------------------------

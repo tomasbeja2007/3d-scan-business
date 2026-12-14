@@ -77,10 +77,13 @@ function selectRoom(room) {
   if (!room) {
     panel.hidden = true;
     document.body.classList.remove('panel-open');
+    dollhouse.setViewShift(0, 0);
     return;
   }
   panel.hidden = false;
   document.body.classList.add('panel-open');
+  const mobile = window.matchMedia('(max-width: 820px)').matches;
+  dollhouse.setViewShift(mobile ? 0 : (panel.offsetWidth + 16) / 2, mobile ? panel.offsetHeight / 2 : 0);
   $('#panel-title').textContent = room.name;
   $('#panel-meta').innerHTML = `${room.rect.width.toFixed(2)} × ${room.rect.depth.toFixed(2)} m · ≈ ${room.area.toFixed(1)} m² ${badge(room.source)}`;
 
